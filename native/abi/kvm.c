@@ -6,6 +6,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+_Static_assert(KVM_GET_API_VERSION == 44544 && KVM_API_VERSION == 12, "KVM API");
+_Static_assert(KVM_CHECK_EXTENSION == 44547 && KVM_CAP_USER_MEMORY == 3, "KVM capability");
+_Static_assert(KVM_GET_VCPU_MMAP_SIZE == 44548, "KVM mapping");
+
 #define CHECK(expr) do { if (!(expr)) { perror(#expr); goto cleanup; } } while (0)
 
 int main(void) {
