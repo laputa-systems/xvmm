@@ -1,0 +1,227 @@
+##! Runs a monitor in a sandbox and records what it does.
+##!
+##! The sandbox holds the monitor's own files, /dev/kvm and one work directory.
+##! There is no other program in it, no network and no credential.
+
+use probe
+
+## A monitor. program is its argument vector inside the sandbox; binds are
+## pairs of host and sandbox paths it can read.
+export type Subject = {name: Str, program: List[Str], binds: List[Str]}
+
+## What a run may use beyond the default.
+export type Allowance = {kvm: Bool = true, network: Bool = false}
+
+## A running monitor. input is a descriptor of its standard input.
+export type Session = {dir: Path, pid: Int, input: Int}
+
+## An API request. A null body sends none.
+export type Request = {method: Str, path: Str, body: Str?}
+
+## One action of a scenario. Every action except Sleep and Type leaves a line
+## in the transcript.
+export enum Step {
+  Send(Request),
+  Raw(List[Str]),
+  Await(Str),
+  Type(Str),
+  Sleep(Int),
+  Finish(Int),
+  Interrupt(Str),
+}
+
+## A PUT request.
+export pure put(path: Str, body: Str) -> Step { Send(Request(method: "PUT", path:, body:)) }
+
+## A PATCH request.
+export pure change(path: Str, body: Str) -> Step { Send(Request(method: "PATCH", path:, body:)) }
+
+## A GET request.
+export pure get(path: Str) -> Step { Send(Request(method: "GET", path:, body: null)) }
+
+## The request that starts the machine.
+export pure start() -> Step { put("/actions", "{\"action_type\":\"InstanceStart\"}") }
+
+const POLL = 5ms
+
+proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
+  let binds = collect {
+    for index in range(subject.binds.len() / 2) { yield @["--ro-bind", subject.binds[2 * index], subject.binds[2 * index + 1]] }
+  }
+  Ok([
+    "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent", "--clearenv", "--cap-drop", "ALL",
+    @(if allowance.network { [] } else { ["--unshare-net"] }),
+    "--dev", "/dev", "--proc", "/proc",
+    @(if allowance.kvm { ["--dev-bind", "/dev/kvm", "/dev/kvm"] } else { [] }),
+    @(if allowance.network { ["--dev-bind", "/dev/net/tun", "/dev/net/tun"] } else { [] }),
+    @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", "/subject/src", "--",
+    @subject.program, @words,
+  ])
+}
+
+## Starts a monitor with its files in dir.
+export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}) -> Result[Session, Error] {
+  let fifo = dir / "input"
+  fs.mkfifo(fifo, 0o600)
+  let input = unix.open_fd(fifo, write: true)?
+  let command = process.command_argv(
+    "/bin/sh", ["sh", "-c", "\"$@\"; echo $? > \"$0\"", (dir / "status").display(), "/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?],
+    stdin: fifo, stdout: dir / "console", stderr: dir / "errors", new_session: true,
+  )
+  Ok(Session(dir:, pid: process.spawn(command)?.pid, input:))
+}
+
+## Everything the guest printed.
+export proc console(session: Session) -> Result[Str, Error] { Ok((session.dir / "console").read_bytes()?.decode_lossy()) }
+
+## Everything the monitor printed.
+export proc errors(session: Session) -> Result[Str, Error] { Ok((session.dir / "errors").read_bytes()?.decode_lossy()) }
+
+## Waits for the end of the monitor; null means it still runs.
+export proc finished(session: Session, ms: Int) -> Result[Int?, Error] {
+  let deadline = time.monotonic()? + ms * 1000000
+  let file = session.dir / "status"
+  while true {
+    if file.exists()? {
+      let text = file.read_text()?.trim()
+      return Ok(text.parse_int()?) when text != ""
+    }
+    return Ok(null) when time.monotonic()? > deadline
+    time.sleep(POLL)
+  }
+  Ok(null)
+}
+
+## Waits until the guest printed text.
+export proc printed(session: Session, text: Str, ms = 20000) -> Result[Bool, Error] {
+  let deadline = time.monotonic()? + ms * 1000000
+  while time.monotonic()? < deadline {
+    return Ok(true) when text in console(session)?
+    if (session.dir / "status").exists()? { return Ok(text in console(session)?) }
+    time.sleep(POLL)
+  }
+  Ok(false)
+}
+
+## The process ID of the monitor itself, below the sandbox.
+export proc monitor(session: Session) -> Result[Int, Error] {
+  let processes = process.list()? |> collect
+  var pid = session.pid
+  while true {
+    let children = [entry.pid for entry in processes if entry.parent_pid == pid]
+    return Ok(pid) when children.is_empty()
+    pid = children[0]
+  }
+  Ok(pid)
+}
+
+## Ends the monitor and everything it started.
+export proc close(session: Session) -> Result[Unit, Error] {
+  if finished(session, 0)? == null {
+    let _ = process.kill_group(session.pid, "KILL")
+    let _ = finished(session, 200)?
+  }
+  unix.close_fd(session.input)
+}
+
+proc connect(session: Session) -> Result[Int] {
+  let socket = session.dir / "api.sock"
+  let deadline = time.monotonic()? + 5000000000
+  while time.monotonic()? < deadline {
+    if socket.exists()? { if let Ok(fd) = unix.connect_stream(socket, 1s) { return Ok(fd) } }
+    fail "the monitor ended before it opened its API socket" if (session.dir / "status").exists()?
+    time.sleep(POLL)
+  }
+  fail "the API socket did not appear"
+}
+
+type Reply = {status: Int, body: Str}
+
+proc receive(fd: Int, deadline: Int) -> Result[Reply?] {
+  var data = b""
+  while time.monotonic()? < deadline {
+    let ready = unix.poll_fds([{fd, events: ["readable"]}], timeout: 100ms)?
+    if ready.is_empty() { continue }
+    let part = unix.read_fd(fd, 65536) ?? b""
+    data = bytes.concat([data, part])
+    let text = data.decode_lossy()
+    if let split = text.find("\r\n\r\n") {
+      let head = text[..split].lines()
+      let body = text[split + 4..]
+      let length = [line.split(":")[1].trim().parse_int()? for line in head if line.lower().starts_with("content-length:")]
+      if length.is_empty() or bytes.from_text(body).len() >= length[0] {
+        return Ok(Reply(status: head[0].split(" ")[1].parse_int()?, body:))
+      }
+    }
+    return Ok(null) when part.is_empty()
+  }
+  Ok(null)
+}
+
+pure shape(value: Any) -> Str {
+  match value.require(Map[Any]) {
+    Ok(fields) => "{" + fields.keys().join(" ") + "}"
+    Err(_) => "value"
+  }
+}
+
+# A fault carries prose; only its presence is part of the contract.
+proc describe(reply: Reply?) -> Result[Str] {
+  guard let answer = reply else { return Ok("closed") }
+  let body = answer.body.trim()
+  if body == "" { return Ok(f"{answer.status}") }
+  if answer.status >= 400 { return Ok(f"{answer.status} {shape(json.decode(body) ?? {})}") }
+  Ok(f"{answer.status} {json.encode(json.decode(body)?)?}")
+}
+
+## Sends bytes to the API in pieces and describes the answer.
+export proc exchange(session: Session, pieces: List[Str]) -> Result[Str, Error] {
+  let fd = connect(session)?
+  defer unix.close_fd(fd)?
+  for index in range(pieces.len()) {
+    if index > 0 { time.sleep(20ms) }
+    if let Err(_) = unix.write_all_fd(fd, bytes.from_text(pieces[index])) { return Ok("closed") }
+  }
+  describe(receive(fd, time.monotonic()? + 10000000000)?)
+}
+
+## The bytes of a request.
+export pure encode(request: Request) -> Str {
+  let head = f"{request.method} {request.path} HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\n"
+  if let body = request.body {
+    f"{head}Content-Type: application/json\r\nContent-Length: {bytes.from_text(body).len()}\r\n\r\n{body}"
+  } else {
+    f"{head}\r\n"
+  }
+}
+
+proc perform(session: Session, step: Step) -> Result[Str?] {
+  match step {
+    Send(request) => Ok(f"{request.method} {request.path}: {exchange(session, [encode(request)])?}")
+    Raw(pieces) => Ok(f"raw: {exchange(session, pieces)?}")
+    Await(text) => Ok(f"await {text}: {if printed(session, text)? { "ok" } else { "missing" }}")
+    Type(text) => {
+      unix.write_all_fd(session.input, bytes.from_text(text))
+      Ok(null)
+    }
+    Sleep(ms) => {
+      time.sleep(time.millis(ms))
+      Ok(null)
+    }
+    Finish(ms) => {
+      let status = finished(session, ms)?
+      Ok(if status == null { "still running" } else { f"exit {status ?? 0}" })
+    }
+    Interrupt(name) => {
+      process.kill(monitor(session)?, name)
+      Ok(f"signal {name}")
+    }
+  }
+}
+
+## Performs the steps in order and returns their lines.
+export proc play(session: Session, steps: List[Step]) -> Result[List[Str], Error] {
+  var lines: List[Str] = []
+  for step in steps { if let line = perform(session, step)? { lines += [line] } }
+  Ok(lines)
+}
