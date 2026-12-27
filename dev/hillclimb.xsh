@@ -83,4 +83,3 @@ export proc resolve() -> Result[Path, Error] {
   fs.rename_noreplace(staged_tree, root)
   Ok(root)
 }
-
