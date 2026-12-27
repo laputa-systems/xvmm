@@ -1,6 +1,6 @@
 # XVMM architecture
 
-Binding design choices are in [roadmap](roadmap.md); this is their interface and reference map. No source module named below exists yet. No performance claim or security certification follows from this design.
+Binding design choices are in [roadmap](roadmap.md); this is their interface and reference map. Only test witnesses exist at the host boundary. No performance claim or security certification follows from this design.
 
 ## System boundary
 
@@ -37,6 +37,14 @@ Laputa / usr / xd / xfx / buildlib
 Concurrency: begin with one state-owning coordinator and bounded vCPU workers, synchronous device work with explicit ownership, simple lock ordering and interrupt/wakeup protocol. Freeze register/state transitions and snapshot quiescence contract before splitting workers. Host handles are non-copyable at the logical level and close exactly once; error paths, partial startup and cancellation reap all threads/children/maps. Model pure device transitions where possible; test with in-memory fakes and real guests. Raw guest shared memory can change concurrently; every access must be bounded and correct despite mutation. Do not infer safety from static effects or an audited tiny ABI shim: the runtime, generated code, FFI, kernel and device logic all belong to the trusted computing base.
 
 For XSH ABI gaps, use the pinned runtime's xsht api and native probes. Generic operations belong in XSH/crabc (separate authority to change upstream), not a growing XVMM private FFI layer. Crabc is a mandatory Linux build/qualification lane, not a future optional optimization; the current x86 support limitation must remain explicit. The shipped XSH runtime must actually be rebuilt/linked for the required sysroot if necessary; linking a helper against crabc does not prove that the monitor runtime uses crabc. On macOS use native platform linking and HVF entitlement, no glibc/musl/crabc pretense.
+
+### Trusted ABI probes
+
+The Linux release workflow at the pinned XSH commit explicitly sets `XSH_LIBC=crabc`. Its `dev/crabc.lock` names the same sysroot as [the probe](../sources.lock.json). The Linux target suffix alone cannot establish libc identity. The probe compiles against crabc headers with Linux UAPI headers separately checked, then links a static executable through the sealed driver. The XSH release still requires independent product provenance at qualification.
+
+The two programs in [native/abi](../native/abi) are temporary single-page test fixtures. Run only the repository's trusted input with a supervisor deadline. XSH supplies a fresh challenge. Linux returns raw port and byte pairs through halt. The reference boots the ELF containing that code and resets at the guest's reset request. HVF uses the instruction pair in [nonce-arm64.S](../tests/host/nonce-arm64.S) and returns the exception class and register value. These different exit mechanisms are checked separately. Neither probe implements a product backend.
+
+Replace the probes when the runtime supports owned VM, memory slot and vCPU handles. Require checked access by offset, snapshot copies of exit data, typed register operations, a bounded run with explicit interrupt, and destruction in reverse ownership order. Retain the memory mapping while any slot is registered. Keep arbitrary caller pointers and unrestricted ioctls outside the API. XSH owns the loader, event dispatch, serial, reset and device policy.
 
 ## Reference selection and exact pins
 
