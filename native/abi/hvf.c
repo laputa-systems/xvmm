@@ -1,8 +1,7 @@
 #include <Hypervisor/Hypervisor.h>
 #include <inttypes.h>
-#include <stdio.h>
 #include <sys/mman.h>
-#include <unistd.h>
+#include "page.h"
 
 #define HV(call) do { hv_return_t rc = (call); if (rc != HV_SUCCESS) { \
     fprintf(stderr, "%s failed: %x\n", #call, (unsigned)rc); goto cleanup; } } while (0)
@@ -15,8 +14,8 @@ int main(void) {
     hv_vcpu_exit_t *state;
     uint64_t word;
     void *ram = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (ram == MAP_FAILED) return 1;
-    if (read(0, ram, size) != (ssize_t)size) goto cleanup;
+    if (ram == MAP_FAILED) { perror("mmap"); return 1; }
+    if (read_page(ram, size)) goto cleanup;
     hv_return_t status = hv_vm_create(NULL);
     if (status == HV_DENIED) {
         result = 77;

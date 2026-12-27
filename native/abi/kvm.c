@@ -1,11 +1,9 @@
-#include <errno.h>
 #include <fcntl.h>
 #include <linux/kvm.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <unistd.h>
+#include "page.h"
 
 _Static_assert(KVM_GET_API_VERSION == 44544 && KVM_API_VERSION == 12, "KVM API");
 _Static_assert(KVM_CHECK_EXTENSION == 44547 && KVM_CAP_USER_MEMORY == 3, "KVM capability");
@@ -32,7 +30,7 @@ int main(void) {
     ram = mmap(NULL, region.memory_size, PROT_READ | PROT_WRITE,
                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     CHECK(ram != MAP_FAILED);
-    CHECK(read(0, ram, region.memory_size) == (ssize_t)region.memory_size);
+    if (read_page(ram, region.memory_size)) goto cleanup;
     region.userspace_addr = (uintptr_t)ram;
     CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &region) == 0);
     CHECK((cpu = ioctl(vm, KVM_CREATE_VCPU, 0)) >= 0);
@@ -61,6 +59,7 @@ int main(void) {
         CHECK(printf("%u %u\n", state->io.port,
                      ((unsigned char *)state)[state->io.data_offset]) > 0);
     }
+    if (result) fprintf(stderr, "guest did not halt within 64 exits\n");
 cleanup:
     if (state != MAP_FAILED && munmap(state, size)) result = 1;
     if (cpu >= 0 && close(cpu)) result = 1;
