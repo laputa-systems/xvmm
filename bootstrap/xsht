@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+. ./bootstrap/buildlib-tasks
+select_target
+parse_lock bootstrap/xsht.lock
+select_cache
+acquire_runtime "$cache"
+exec "$runtime_product" "$@"
