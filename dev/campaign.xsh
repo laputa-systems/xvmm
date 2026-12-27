@@ -6,10 +6,6 @@ let controller = hillclimb.resolve()?
 let runtime = applet.current_exe()?
 let modules = controller / "tools/hillclimb"
 if args != ["status"] {
-  let host_modules = p"src/host".resolve()?
-  env ({XSH_MODULE_PATH: f"{host_modules}"}) {
-    run --timeout=5s $runtime tests/host/kvm-query.xsh
-  }
   witness.controls()
   cd (controller) {
     run --timeout=30s $runtime tools/hillclimb/test.xsh

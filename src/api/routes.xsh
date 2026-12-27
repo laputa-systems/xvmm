@@ -1,0 +1,51 @@
+##! What each API request means. This module decides; the event loop performs.
+
+use api.http
+use contracts.errors
+use contracts.machine
+
+## The lifecycle the API reports.
+export enum Phase { Configuring, Running, Paused }
+
+## All the API knows. machine is final once the phase leaves Configuring.
+export type Control = {id: Str, phase: Phase, machine: machine.Machine}
+
+## PUT /snapshot/create.
+export type SnapshotFiles = {state: Path, memory: Path, differential: Bool}
+
+## PUT /snapshot/load.
+export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pages: Bool}
+
+## A drive whose host file a running guest continues on.
+export type DriveChange = {id: Str, path: Path}
+
+## Work only the event loop can do.
+export enum Effect {
+  Start,
+  Pause,
+  Resume,
+  CtrlAltDel,
+  Create(SnapshotFiles),
+  Load(LoadFiles),
+  ReplaceDrive(DriveChange),
+}
+
+## The answer, or the work that comes before it.
+export enum Decision { Reply(http.Response), Perform(Effect) }
+
+## The control state after a request and what to do now.
+export type Handled = {control: Control, decision: Decision}
+
+## The control state after an effect and the answer to its request.
+export type Completed = {control: Control, response: http.Response}
+
+## Decides one request.
+export pure handle(_control: Control, _request: http.Request) -> Result[Handled, Error] {
+  Err(errors.VmmError.Unsupported("the HTTP API"))
+}
+
+## Turns the outcome of an effect into the new phase and the answer. failure
+## is the message of the error that stopped the effect.
+export pure completed(_control: Control, _effect: Effect, _failure: Str?) -> Result[Completed, Error] {
+  Err(errors.VmmError.Unsupported("the HTTP API"))
+}

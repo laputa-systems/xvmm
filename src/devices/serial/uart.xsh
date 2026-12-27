@@ -1,0 +1,86 @@
+##! The 16550A serial port behind COM1, without the FIFO's trigger levels.
+
+use contracts.device
+
+const RECEIVED = 1
+const RECEIVER_IDLE = 96
+const LOOPBACK = 16
+const FIFO_SIZE = 64
+
+## Registers and queued bytes of a 16550A.
+export type Uart = {
+  interrupt_enable: Int = 0,
+  line_control: Int = 0,
+  modem_control: Int = 8,
+  scratch: Int = 0,
+  divisor: Int = 12,
+  input: Bytes = b"",
+  transmit_pending: Bool = false,
+}
+
+## The port after an access, with what the access asks of the machine.
+export type Step = device.Access[Uart]
+
+## Whether the port asks for an interrupt.
+export pure pending(uart: Uart) -> Bool {
+  (uart.interrupt_enable % 2 == 1 and uart.input.len() > 0) or (uart.interrupt_enable / 2 % 2 == 1 and uart.transmit_pending)
+}
+
+pure step(before: Uart, after: Uart, value = b"", output = b"") -> Step {
+  let level = pending(after)
+  {state: after, value, output, action: device.Continue, line_level: if level != pending(before) { level } else { null }}
+}
+
+## Reads a register, 0 to 7.
+export pure read(uart: Uart, register: Int) -> Step {
+  let latch = uart.line_control >= 128
+  match register {
+    0 => {
+      if latch { return step(uart, uart, value: byte(uart.divisor % 256)) }
+      if uart.input.is_empty() { return step(uart, uart, value: byte(0)) }
+      step(uart, {...uart, input: uart.input[1..]}, value: uart.input[0..1])
+    }
+    1 => step(uart, uart, value: byte(if latch { uart.divisor / 256 } else { uart.interrupt_enable }))
+    2 => {
+      let received = uart.interrupt_enable % 2 == 1 and uart.input.len() > 0
+      let reason = if received { 4 } else if pending(uart) { 2 } else { 1 }
+      let after = if reason == 2 { {...uart, transmit_pending: false} } else { uart }
+      step(uart, after, value: byte(192 + reason))
+    }
+    3 => step(uart, uart, value: byte(uart.line_control))
+    4 => step(uart, uart, value: byte(uart.modem_control))
+    5 => step(uart, uart, value: byte(RECEIVER_IDLE + (if uart.input.is_empty() { 0 } else { RECEIVED })))
+    6 => step(uart, uart, value: byte(176))
+    else => step(uart, uart, value: byte(uart.scratch))
+  }
+}
+
+## Writes a register, 0 to 7.
+export pure write(uart: Uart, register: Int, value: Int) -> Step {
+  let latch = uart.line_control >= 128
+  match register {
+    0 => {
+      if latch { return step(uart, {...uart, divisor: uart.divisor / 256 * 256 + value}) }
+      if uart.modem_control / LOOPBACK % 2 == 1 { return step(uart, received(uart, byte(value)).state) }
+      step(uart, {...uart, transmit_pending: true}, output: byte(value))
+    }
+    1 => {
+      if latch { return step(uart, {...uart, divisor: uart.divisor % 256 + 256 * value}) }
+      step(uart, {...uart, interrupt_enable: value % 16, transmit_pending: value / 2 % 2 == 1})
+    }
+    3 => step(uart, {...uart, line_control: value})
+    4 => step(uart, {...uart, modem_control: value})
+    7 => step(uart, {...uart, scratch: value})
+    else => step(uart, uart)
+  }
+}
+
+## How many bytes the port can take from the host now.
+export pure room(uart: Uart) -> Int { FIFO_SIZE - uart.input.len() }
+
+## Queues bytes from the host for the guest.
+export pure received(uart: Uart, data: Bytes) -> Step {
+  step(uart, {...uart, input: bytes.concat([uart.input, data])})
+}
+
+pure byte(value: Int) -> Bytes { bytes.from_ints([value % 256]) ?? b"" }

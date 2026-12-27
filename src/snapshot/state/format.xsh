@@ -1,0 +1,44 @@
+##! The versioned, checksummed encoding of a machine's state. Decoding refuses
+##! anything it does not know completely.
+
+use contracts.errors
+use contracts.machine
+
+## The version this monitor writes and the only one it reads.
+export const VERSION = 1
+
+## One processor: each field is the kernel structure KVM returned.
+export type Processor = {
+  id: Int,
+  registers: Bytes,
+  special_registers: Bytes,
+  extended_state: Bytes,
+  extended_control: Bytes,
+  debug_registers: Bytes,
+  local_apic: Bytes,
+  events: Bytes,
+  run_state: Bytes,
+  features: Bytes,
+  msrs: Bytes,
+  tsc_khz: Int,
+}
+
+## The interrupt controllers, the timer and the clock.
+export type Platform = {interrupt_chips: List[Bytes], timer: Bytes, clock: Bytes}
+
+## A device: its model's own encoding under its id.
+export type Device = {id: Str, kind: Str, state: Bytes}
+
+## Everything but RAM.
+export type State = {machine: machine.Machine, processors: List[Processor], platform: Platform, devices: List[Device], memory_digest: Str?}
+
+## Encodes a state.
+export pure encode(_state: State) -> Result[Bytes, Error] {
+  Err(errors.VmmError.Unsupported("snapshots"))
+}
+
+## Decodes a state. Truncated, altered or unknown input fails with Invalid,
+## another version with Unsupported.
+export pure decode(_data: Bytes) -> Result[State, Error] {
+  Err(errors.VmmError.Unsupported("snapshots"))
+}

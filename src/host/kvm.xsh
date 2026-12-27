@@ -1,26 +1,243 @@
-##! Linux KVM system descriptor queries for the x86_64 and arm64 UAPI.
+##! Typed access to KVM. The rest of the monitor sees guest addresses, exits and
+##! interrupt lines, never a descriptor layout or a host address.
 
-const GET_API_VERSION = 44544
-const CHECK_EXTENSION = 44547
-const GET_VCPU_MMAP_SIZE = 44548
-const USER_MEMORY = 3
+use contracts.errors
+use contracts.layout
 
-## The vCPU run area must cover the fixed ABI and the x86 I/O page.
-export proc require_mapping(version: Int, user_memory: Int, size: Int, page_size: Int, io_page: Bool) -> Result[Int, Error] {
-  fail f"incompatible KVM API {version}" unless version == 12
-  fail "missing KVM_CAP_USER_MEMORY" unless user_memory > 0
-  fail "invalid host page size" unless page_size in [4096, 16384, 65536]
-  let minimum = if io_page { 2 * page_size } else { page_size }
-  fail f"invalid KVM vCPU mapping size {size}" unless size >= minimum and size % page_size == 0
-  Ok(size)
+const API_VERSION = 12
+const CAP_USER_MEMORY = 3
+const CAP_IMMEDIATE_EXIT = 136
+const PAGE = 4096
+const PIT_SPEAKER_DUMMY = 1
+
+## A processor: its number, descriptor and mapped run page. exited is readable
+## while it has an exit to take.
+export type Vcpu = {id: Int, fd: Int, page: SharedMap, exited: Int}
+
+## A VM and its processors, by ascending number.
+export type Vm = {kvm: Int, fd: Int, vcpus: List[Vcpu]}
+
+## A port access of count items of width bytes. data_at is where its data lies in the run page.
+export type PortAccess = {port: Int, width: Int, count: Int, data_at: Int, data: Bytes = b""}
+
+## An access to an address without guest memory.
+export type MemoryAccess = {address: Int, width: Int, data: Bytes = b""}
+
+## Why a processor stopped. Reads are answered with reply before it runs again.
+export enum Exit {
+  PortRead(PortAccess),
+  PortWrite(PortAccess),
+  MemoryRead(MemoryAccess),
+  MemoryWrite(MemoryAccess),
+  Halted,
+  Shutdown,
+  Failed(Str),
+  Running,
 }
 
-## Check the actual descriptor before creating any VM from it.
-export proc mapping_size(fd: Int, page_size: Int) -> Result[Int, Error] {
-  let machine = system.uname()?.machine
-  fail f"unsupported KVM architecture {machine}" unless machine in ["x86_64", "aarch64"]
-  let version = bytes.unpack_le(linux.ioctl(fd, GET_API_VERSION, b"", 4)?, 4)?
-  let memory = bytes.unpack_le(linux.ioctl(fd, CHECK_EXTENSION, bytes.pack_le(USER_MEMORY, 4)?, 4)?, 4)?
-  let size = bytes.unpack_le(linux.ioctl(fd, GET_VCPU_MMAP_SIZE, b"", 4)?, 4)?
-  require_mapping(version, memory, size, page_size, machine == "x86_64")
+proc query(fd: Int, request: Int, input: Bytes) -> Result[Int] {
+  bytes.unpack_le(linux.ioctl(fd, request, input, 4)?, 4)
+}
+
+proc command(fd: Int, request: Int, input: Bytes) {
+  let _ = linux.ioctl(fd, request, input, 0)?
+}
+
+## Refuses a KVM without the interface this monitor is written against.
+export pure require_interface(version: Int, user_memory: Int, immediate_exit: Int, page_length: Int) -> Result[Unit, Error] {
+  return Err(errors.VmmError.Unsupported(f"KVM API version {version}")) unless version == API_VERSION
+  return Err(errors.VmmError.Unsupported("KVM lacks user memory regions")) unless user_memory == 1
+  return Err(errors.VmmError.Unsupported("KVM lacks immediate exit")) unless immediate_exit == 1
+  return Err(errors.VmmError.Unsupported(f"vCPU page of {page_length} bytes")) unless page_length >= PAGE and page_length % PAGE == 0
+}
+
+## Creates a VM with its interrupt controllers and timer, and no processor or memory.
+export proc create(device: Path = p"/dev/kvm") -> Result[Vm, Error] {
+  let c = linux.net_constants()
+  let kvm = unix.open_fd(device, write: true)?
+  let made = try {
+    require_interface(
+      query(kvm, c.KVM_GET_API_VERSION, b"")?, query(kvm, c.KVM_CHECK_EXTENSION, bytes.pack_le(CAP_USER_MEMORY, 4)?)?,
+      query(kvm, c.KVM_CHECK_EXTENSION, bytes.pack_le(CAP_IMMEDIATE_EXIT, 4)?)?, query(kvm, c.KVM_GET_VCPU_MMAP_SIZE, b"")?,
+    )
+    query(kvm, c.KVM_CREATE_VM, bytes.zero(4)?)?
+  }
+  let fd = match made {
+    Ok(fd) => fd
+    Err(failure) => {
+      unix.close_fd(kvm)
+      return Err(failure)
+    }
+  }
+  command(fd, c.KVM_SET_TSS_ADDR, bytes.pack_le(layout.TSS, 4)?)
+  command(fd, c.KVM_CREATE_IRQCHIP, b"")
+  command(fd, c.KVM_CREATE_PIT2, bytes.concat([bytes.pack_le(PIT_SPEAKER_DUMMY, 4)?, bytes.zero(60)?]))
+  Ok(Vm(kvm:, fd:, vcpus: []))
+}
+
+## Adds the next processor.
+export proc add_vcpu(vm: Vm) -> Result[Vm, Error] {
+  let id = vm.vcpus.len()
+  let fd = query(vm.fd, linux.net_constants().KVM_CREATE_VCPU, bytes.pack_le(id, 4)?)?
+  let page = linux.kvm_map_vcpu(vm.kvm, fd)?
+  Ok({...vm, vcpus: [@vm.vcpus, Vcpu(id:, fd:, page:, exited: linux.kvm_exit_fd(page)?)]})
+}
+
+## Makes a range of host memory guest memory. Length 0 removes the slot.
+export proc map_memory(
+  vm: Vm, slot: Int, address: Int, memory: SharedMap, offset: Int, length: Int, log_dirty = false,
+) -> Result[Unit, Error] {
+  linux.kvm_set_memory(vm.fd, slot, address, memory, offset, length, log_dirty:)
+}
+
+## Sets the level of an interrupt line.
+export proc set_line(vm: Vm, line: Int, high: Bool) -> Result[Unit, Error] {
+  command(vm.fd, linux.net_constants().KVM_IRQ_LINE,
+          bytes.concat([bytes.pack_le(line, 4)?, bytes.pack_le(if high { 1 } else { 0 }, 4)?]))
+}
+
+## Raises an edge-triggered interrupt.
+export proc pulse_line(vm: Vm, line: Int) -> Result[Unit, Error] {
+  set_line(vm, line, true)
+  set_line(vm, line, false)
+}
+
+## Delivers a message-signaled interrupt.
+export proc signal(vm: Vm, address: Int, data: Int) -> Result[Unit, Error] {
+  command(vm.fd, linux.net_constants().KVM_SIGNAL_MSI,
+          bytes.concat([bytes.pack_le(address, 8)?, bytes.pack_le(data, 4)?, bytes.zero(20)?]))
+}
+
+## The processor features KVM can offer: 40-byte kvm_cpuid_entry2 records.
+export proc supported_cpuid(vm: Vm) -> Result[Bytes, Error] {
+  let c = linux.net_constants()
+  let reply = linux.ioctl(vm.kvm, c.KVM_GET_SUPPORTED_CPUID, bytes.concat([bytes.pack_le(256, 4)?, bytes.zero(4)?]), 8 + 256 * 40)?
+  let count = bytes.unpack_le(reply, 4)?
+  Ok(reply[8..8 + 40 * count])
+}
+
+## Gives a processor its features.
+export proc set_cpuid(vcpu: Vcpu, entries: Bytes) -> Result[Unit, Error] {
+  command(vcpu.fd, linux.net_constants().KVM_SET_CPUID2,
+          bytes.concat([bytes.pack_le(entries.len() / 40, 4)?, bytes.zero(4)?, entries]))
+}
+
+## A model-specific register and its 8-byte value.
+export type Msr = {index: Int, value: Bytes}
+
+## Writes model-specific registers; the value is 8 bytes.
+export proc set_msrs(vcpu: Vcpu, registers: List[Msr]) -> Result[Unit, Error] {
+  let entries = collect {
+    for register in registers {
+      yield bytes.concat([bytes.pack_le(register.index, 4)?, bytes.zero(4)?, register.value])
+    }
+  }
+  command(vcpu.fd, linux.net_constants().KVM_SET_MSRS,
+          bytes.concat([bytes.pack_le(entries.len(), 4)?, bytes.zero(4)?, @entries]))
+}
+
+## struct kvm_regs: rax rbx rcx rdx rsi rdi rsp rbp r8 to r15 rip rflags.
+export proc registers(vcpu: Vcpu) -> Result[Bytes, Error] {
+  linux.ioctl(vcpu.fd, linux.net_constants().KVM_GET_REGS, b"", 144)
+}
+
+## Writes struct kvm_regs.
+export proc set_registers(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  command(vcpu.fd, linux.net_constants().KVM_SET_REGS, value)
+}
+
+## struct kvm_sregs.
+export proc special_registers(vcpu: Vcpu) -> Result[Bytes, Error] {
+  linux.ioctl(vcpu.fd, linux.net_constants().KVM_GET_SREGS, b"", 312)
+}
+
+## Writes struct kvm_sregs.
+export proc set_special_registers(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  command(vcpu.fd, linux.net_constants().KVM_SET_SREGS, value)
+}
+
+## struct kvm_fpu.
+export proc set_fpu(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  command(vcpu.fd, linux.net_constants().KVM_SET_FPU, value)
+}
+
+## The 1 KiB register page of the local APIC.
+export proc local_apic(vcpu: Vcpu) -> Result[Bytes, Error] {
+  linux.ioctl(vcpu.fd, linux.net_constants().KVM_GET_LAPIC, b"", 1024)
+}
+
+## Writes the register page of the local APIC.
+export proc set_local_apic(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  command(vcpu.fd, linux.net_constants().KVM_SET_LAPIC, value)
+}
+
+## Lets a processor run, unless it runs already or has an exit to take.
+export proc resume(vcpu: Vcpu) -> Result[Unit, Error] {
+  linux.kvm_run(vcpu.page)
+}
+
+## Takes the exit of a stopped processor, or Running while there is none.
+export proc take_exit(vcpu: Vcpu) -> Result[Exit, Error] {
+  guard linux.kvm_take_exit(vcpu.page)? else { return Ok(Running) }
+  decode(vcpu.page)
+}
+
+## Reads an exit from the run page.
+export proc decode(page: SharedMap) -> Result[Exit, Error] {
+  let head = page.read_at(0, 64)?
+  let reason = bytes.unpack_le(head, 4, offset: 8)?
+  match reason {
+    2 => {
+      let data_at = bytes.unpack_le(head, 8, offset: 40)?
+      let access = PortAccess(
+        port: bytes.unpack_le(head, 2, offset: 34)?, width: bytes.unpack_le(head, 1, offset: 33)?,
+        count: bytes.unpack_le(head, 4, offset: 36)?, data_at:,
+      )
+      if head[32..33] == b"\x01" {
+        Ok(PortWrite({...access, data: page.read_at(data_at, access.width * access.count)?}))
+      } else {
+        Ok(PortRead(access))
+      }
+    }
+    5 => Ok(Halted)
+    6 => {
+      let access = MemoryAccess(address: bytes.unpack_le(head, 8, offset: 32)?, width: bytes.unpack_le(head, 4, offset: 48)?)
+      if head[52..53] == b"\x01" { Ok(MemoryWrite({...access, data: head[40..40 + access.width]})) } else { Ok(MemoryRead(access)) }
+    }
+    8 => Ok(Shutdown)
+    9 => Ok(Failed(f"entry failed: {head[32..40].hex()}"))
+    17 => Ok(Failed(f"KVM internal error: {head[32..64].hex()}"))
+    else => Ok(Failed(f"exit reason {reason}"))
+  }
+}
+
+## Answers a port read.
+export proc reply_port(vcpu: Vcpu, access: PortAccess, value: Bytes) -> Result[Unit, Error] {
+  vcpu.page.write_at(access.data_at, value)
+}
+
+## Answers a memory read.
+export proc reply_memory(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  vcpu.page.write_at(40, value)
+}
+
+## Stops every processor with its I/O finished, so that its state is complete.
+## Returns false when one has an exit that must be handled first.
+export proc stop(vm: Vm) -> Result[Bool, Error] {
+  var complete = true
+  for vcpu in vm.vcpus {
+    if linux.kvm_stop(vcpu.page)? { complete = false }
+  }
+  Ok(complete)
+}
+
+## Releases the VM. Closing a run page stops its processor.
+export proc destroy(vm: Vm) -> Result[Unit, Error] {
+  for vcpu in vm.vcpus {
+    vcpu.page.close()
+    unix.close_fd(vcpu.exited)
+    unix.close_fd(vcpu.fd)
+  }
+  unix.close_fd(vm.fd)
+  unix.close_fd(vm.kvm)
 }
