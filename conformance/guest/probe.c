@@ -28,7 +28,7 @@ volatile struct script script = { .magic = "XVMM-PROBE-0001" };
 enum {
     PRINT = 1, READ, WRITE, IN, OUT, DUMP, COPY, FILL, WAIT_MEMORY, ROUTE, IRQ_COUNT, IRQ_WAIT, CPUID, RDMSR, WRMSR,
     SLEEP, RESET, TRIPLE, HALT, SERIAL_READ, SUM, CHECK_ZERO, TIMER, START_CPU, RUN_CPU, INFO, REPEAT, TSC, ORDER,
-    MATCH, ADD, IDENTITY, PATTERN, CHECK_PATTERN, IRQ_CLEAR, WAIT_CHANGE, BASE, WAIT_SAME, CPUID_BITS,
+    MATCH, ADD, IDENTITY, PATTERN, CHECK_PATTERN, IRQ_CLEAR, WAIT_CHANGE, BASE, WAIT_SAME, CPUID_BITS, MOVE, WAIT_REACH,
 };
 
 extern u8 stubs[], trampoline[], trampoline_end[];
@@ -243,6 +243,13 @@ static int run(volatile struct operation *o, u64 *next) {
         if (load(a, width) != load(b, width)) report(tag, "timeout");
         break;
     }
+    case WAIT_REACH: {
+        u64 end = deadline(c);
+        while ((short)(load(a, 2) - b) < 0 && tsc() < end) halt_until(end);
+        report(tag, (short)(load(a, 2) - b) >= 0 ? "ok" : "timeout");
+        break;
+    }
+    case MOVE: for (u64 i = 0; i < c; i++) *(volatile u8 *)(a + i) = *(volatile u8 *)(b + i); break;
     case ROUTE:
         *(volatile u32 *)IOAPIC = 0x11 + 2 * a; *(volatile u32 *)(IOAPIC + 16) = 0;
         *(volatile u32 *)IOAPIC = 0x10 + 2 * a; *(volatile u32 *)(IOAPIC + 16) = (u32)(b | c);

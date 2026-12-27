@@ -1,8 +1,15 @@
 ##! The versioned, checksummed encoding of a machine's state. Decoding refuses
 ##! anything it does not know completely.
+##!
+##! The file starts with MAGIC, the version as a little-endian u32 and four zero
+##! bytes. The SHA-256 digest of the payload follows as 64 lowercase hexadecimal
+##! digits, and then the payload, which ends with the file.
 
 use contracts.errors
 use contracts.machine
+
+## The first bytes of a state file.
+export const MAGIC = b"XVMMSTAT"
 
 ## The version this monitor writes and the only one it reads.
 export const VERSION = 1

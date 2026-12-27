@@ -9,17 +9,20 @@ use probe
 ## pairs of host and sandbox paths it can read.
 export type Subject = {name: Str, program: List[Str], binds: List[Str]}
 
-## What a run may use beyond the default.
+## What a run may use beyond the default. network gives it a network namespace
+## of its own that holds the interface tap0 and the far end of it.
 export type Allowance = {kvm: Bool = true, network: Bool = false}
 
-## A running monitor. input is a descriptor of its standard input.
-export type Session = {dir: Path, pid: Int, input: Int}
+## A running monitor. input is a descriptor of its standard input and wire one
+## of the far end of its network.
+export type Session = {dir: Path, pid: Int, input: Int, wire: Int}
 
 ## An API request. A null body sends none.
 export type Request = {method: Str, path: Str, body: Str?}
 
-## One action of a scenario. Every action except Sleep and Type leaves a line
-## in the transcript.
+## One action of a scenario. Every action except Sleep, Type and Inject leaves a
+## line in the transcript. Inject sends lines to the far end of the network, and
+## Capture compares all frames of the guest so far with the ones expected.
 export enum Step {
   Send(Request),
   Raw(List[Str]),
@@ -27,6 +30,8 @@ export enum Step {
   Await(Str),
   Absent(Str),
   Type(Str),
+  Inject(List[Str]),
+  Capture(List[Str]),
   Sleep(Int),
   Finish(Int),
   Interrupt(Str),
@@ -45,6 +50,11 @@ export pure get(path: Str) -> Step { Send(Request(method: "GET", path:, body: nu
 export pure start() -> Step { put("/actions", "{\"action_type\":\"InstanceStart\"}") }
 
 const POLL = 5ms
+
+# $0 is the case directory, $1 the runtime, $2 the program at the far end.
+const NETWORK = "echo 1 > /proc/sys/net/ipv6/conf/default/disable_ipv6 && /sbin/ip tuntap add dev tap0 mode tap user 0 && /sbin/ip link set tap0 up || exit; "
+const FAR_END = "\"$1\" \"$2\" < \"$0/wire\" > \"$0/frames\" & shift 2; until [ -s \"$0/frames\" ]; do sleep 0.01; done; "
+const ENDING = "\"$@\"; echo $? > \"$0/status\""
 const IDENTITY = ["app_name", "firecracker_version", "vmm_version"]
 
 proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
@@ -58,22 +68,32 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
     @(if allowance.kvm { ["--dev-bind", "/dev/kvm", "/dev/kvm"] } else { [] }),
     @(if allowance.network { ["--dev-bind", "/dev/net/tun", "/dev/net/tun"] } else { [] }),
     @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", "/subject/src", "--",
-    @subject.program, @(if "--level" in words { [] } else { ["--level", "Error"] }), @words,
+    @subject.program, @words,
   ])
 }
 
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
-## Only errors are logged unless the words name another level.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}) -> Result[Session, Error] {
-  let fifo = dir / "input"
-  for left in [dir / "status", fifo] { left.remove(missing_ok: true) }
-  fs.mkfifo(fifo, 0o600)
-  let input = unix.open_fd(fifo, write: true)?
+  for name in ["status", "frames"] { (dir / name).remove(missing_ok: true) }
+  let descriptors = collect {
+    for name in ["input", "wire"] {
+      (dir / name).remove(missing_ok: true)
+      fs.mkfifo(dir / name, 0o600)
+      yield unix.open_fd(dir / name, write: true)?
+    }
+  }
+  let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?]
+  let words = if allowance.network {
+    let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
+    ["unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", dir.display(), @[path.display() for path in far], @sandbox]
+  } else {
+    ["sh", "-c", ENDING, dir.display(), @sandbox]
+  }
   let command = process.command_argv(
-    "/bin/sh", ["sh", "-c", "\"$@\"; echo $? > \"$0\"", (dir / "status").display(), "/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?],
-    stdin: fifo, stdout: dir / "console", stderr: dir / "errors", new_session: true,
+    if allowance.network { "/usr/bin/unshare" } else { "/bin/sh" }, words,
+    stdin: dir / "input", stdout: dir / "console", stderr: dir / "errors", new_session: true,
   )
-  Ok(Session(dir:, pid: process.spawn(command)?.pid, input:))
+  Ok(Session(dir:, pid: process.spawn(command)?.pid, input: descriptors[0], wire: descriptors[1]))
 }
 
 ## Everything the guest printed.
@@ -115,9 +135,29 @@ export proc monitor(session: Session) -> Result[Int, Error] {
   while true {
     let children = [entry.pid for entry in processes if entry.parent_pid == pid]
     return Ok(pid) when children.is_empty()
-    pid = children[0]
+    # The far end of a network starts before the sandbox.
+    pid = children[-1]
   }
   Ok(pid)
+}
+
+## What the open descriptors of the monitor refer to.
+export proc descriptors(session: Session) -> Result[List[Str], Error] {
+  let process = monitor(session)?
+  Ok([entry.path.readlink()?.display() for entry in fs.children(fp"/proc/{process}/fd")?])
+}
+
+proc capture(session: Session, expected: List[Str]) -> Result[Str] {
+  let deadline = time.monotonic()? + 2000000000
+  var frames: List[Str] = []
+  while time.monotonic()? < deadline {
+    # The first line says that the far end listens.
+    if (session.dir / "frames").exists()? { frames = (session.dir / "frames").read_text()?.lines()[1..] }
+    if frames.len() >= expected.len() { break }
+    time.sleep(POLL)
+  }
+  let shown = [if index >= frames.len() { "missing" } else if frames[index] == expected[index] { "ok" } else { f"other {frames[index]}" } for index in range(expected.len())]
+  Ok(f"frames: {shown.join(" ")}{if frames.len() > expected.len() { f" and {frames.len() - expected.len()} more" } else { "" }}")
 }
 
 ## Ends the monitor and everything it started.
@@ -126,7 +166,7 @@ export proc close(session: Session) -> Result[Unit, Error] {
     let _ = process.kill_group(session.pid, "KILL")
     let _ = finished(session, 200)?
   }
-  unix.close_fd(session.input)
+  for fd in [session.input, session.wire] { unix.close_fd(fd) }
 }
 
 proc connect(session: Session) -> Result[Int] {
@@ -134,7 +174,7 @@ proc connect(session: Session) -> Result[Int] {
   let deadline = time.monotonic()? + 5000000000
   while time.monotonic()? < deadline {
     if socket.exists()? { if let Ok(fd) = unix.connect_stream(socket, 1s) { return Ok(fd) } }
-    fail "the monitor ended before it opened its API socket" if (session.dir / "status").exists()?
+    fail f"the monitor ended before it opened its API socket: {errors(session)?.trim()}" if (session.dir / "status").exists()?
     time.sleep(POLL)
   }
   fail "the API socket did not appear"
@@ -212,14 +252,25 @@ export pure encode(request: Request) -> Str {
   }
 }
 
+## Sends a request to the API and returns the connection without waiting for the answer.
+export proc ask(session: Session, step: Step) -> Result[Int, Error] {
+  let pieces = match step {
+    Send(request) => [encode(request)]
+    Raw(pieces) => pieces
+    Drop(pieces) => pieces
+    else => { fail "not a request" }
+  }
+  let fd = connect(session)?
+  for piece in pieces { unix.write_all_fd(fd, bytes.from_text(piece)) }
+  Ok(fd)
+}
+
 proc perform(session: Session, step: Step) -> Result[Str?] {
   match step {
     Send(request) => Ok(f"{request.method} {request.path}: {exchange(session, [encode(request)])?}")
     Raw(pieces) => Ok(f"raw: {exchange(session, pieces)?}")
-    Drop(pieces) => {
-      let fd = connect(session)?
-      defer unix.close_fd(fd)?
-      for piece in pieces { unix.write_all_fd(fd, bytes.from_text(piece)) }
+    Drop(_) => {
+      unix.close_fd(ask(session, step)?)
       Ok("dropped a connection")
     }
     Absent(text) => {
@@ -231,6 +282,11 @@ proc perform(session: Session, step: Step) -> Result[Str?] {
       unix.write_all_fd(session.input, bytes.from_text(text))
       Ok(null)
     }
+    Inject(lines) => {
+      for line in lines { unix.write_all_fd(session.wire, bytes.from_text(f"{line}\n")) }
+      Ok(null)
+    }
+    Capture(expected) => Ok(capture(session, expected)?)
     Sleep(ms) => {
       time.sleep(time.millis(ms))
       Ok(null)

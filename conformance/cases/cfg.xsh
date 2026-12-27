@@ -12,7 +12,7 @@ pure at(index: Int) -> Int { virtio.DATA + index * 65536 }
 
 # How a run of the monitor alone ends, and whether it said anything.
 proc command(kit: guest.Kit, words: List[Str]) -> Result[Str] {
-  let running = session.open(kit.subject, kit.dir, words)?
+  let running = session.open(kit.subject, kit.dir, guest.logged(words))?
   defer session.close(running)?
   let status = session.finished(running, 1500)?
   let said = f"{session.console(running)?}{session.errors(running)?}".trim() != ""

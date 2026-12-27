@@ -31,6 +31,7 @@ export type Machine = {
 }
 
 const PROBE_SCRIPT = 32768
+const QUIET = ["--level", "Error"]
 const CONSOLE_WAIT = 30000
 const VSOCK = "{\"guest_cid\":3,\"uds_path\":\"v.sock\"}"
 
@@ -39,6 +40,9 @@ export proc prepare(kit: Kit, operations: List[probe.Op], protocol = Pvh, name =
   let template = (kit.files / (match protocol { Pvh => "probe-pvh", Linux => "probe-linux" })).read_bytes()?
   (kit.dir / name).write(probe.image(template, PROBE_SCRIPT, operations)?)
 }
+
+## The words of a run, which logs only errors unless they name another level.
+export pure logged(words: List[Str]) -> List[Str] { if "--level" in words { words } else { [@QUIET, @words] } }
 
 ## The body that describes a drive.
 export pure drive_body(disk: Disk) -> Result[Str, Error] {
@@ -78,13 +82,13 @@ export proc start(kit: Kit, machine: Machine, words: List[Str] = [], allowance: 
 ## Starts a machine from the text of a configuration file.
 export proc from_file(kit: Kit, text: Str, words: List[Str] = [], allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
   (kit.dir / "machine.json").write(text)
-  session.open(kit.subject, kit.dir, ["--no-api", "--config-file", "machine.json", @words], allowance:)
+  session.open(kit.subject, kit.dir, ["--no-api", "--config-file", "machine.json", @logged(words)], allowance:)
 }
 
 ## Starts a monitor that is configured through its API.
 export proc serve(kit: Kit, words: List[Str] = [], allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
   for name in ["api.sock", "v.sock"] { (kit.dir / name).remove(missing_ok: true) }
-  session.open(kit.subject, kit.dir, ["--api-sock", "api.sock", @words], allowance:)
+  session.open(kit.subject, kit.dir, ["--api-sock", "api.sock", @logged(words)], allowance:)
 }
 
 ## The requests that describe a machine.

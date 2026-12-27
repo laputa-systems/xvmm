@@ -16,7 +16,7 @@ proc cancel(kit: guest.Kit) -> Result[Str] {
 
 proc cleanup(kit: guest.Kit) -> Result[Str] {
   guest.prepare(kit, [probe.say("one run")])
-  let mine = ["console", "errors", "input", "status", "kernel", "machine.json"]
+  let mine = ["console", "errors", "input", "wire", "status", "kernel", "machine.json"]
   var lines: List[Str] = []
   for round in range(3) {
     lines += [f"round {round}", guest.finish(guest.start(kit, guest.Machine(vcpus: 2))?)?]
@@ -47,8 +47,7 @@ proc kvm_api(kit: guest.Kit) -> Result[Str] {
   let running = guest.start(kit, guest.Machine(vcpus: 2))?
   defer session.close(running)?
   fail "the guest did not start" unless session.printed(running, "waiting")?
-  let monitor = session.monitor(running)?
-  let targets = [entry.path.readlink()?.display() for entry in fs.children(fp"/proc/{monitor}/fd")?]
+  let targets = session.descriptors(running)?
   Ok([f"{name}: {name in targets}" for name in ["anon_inode:kvm-vm", "anon_inode:kvm-vcpu:0", "anon_inode:kvm-vcpu:1", "anon_inode:kvm-vcpu:2"]].join("\n"))
 }
 

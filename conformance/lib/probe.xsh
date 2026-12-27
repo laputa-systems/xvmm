@@ -60,6 +60,12 @@ export pure wait_same(first: Int, second: Int, width = 2, ms = 2000) -> Op {
   Op(code: 38, width:, a: first, b: second, c: ms)
 }
 
+## Waits until the 16-bit count at address reached count; reports ok or timeout.
+export pure wait_reach(address: Int, count: Int, ms = 2000) -> Op { Op(code: 41, a: address, b: count, c: ms) }
+
+## Copies guest memory.
+export pure move(to: Int, from: Int, length: Int) -> Op { Op(code: 40, a: to, b: from, c: length) }
+
 ## Routes an I/O interrupt to a vector; level selects level triggering.
 export pure route(gsi: Int, vector = VECTOR, level = false) -> Op {
   Op(code: 10, a: gsi, b: vector, c: if level { 32768 } else { 0 })
