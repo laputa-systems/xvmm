@@ -1,3 +1,7 @@
+use witness
+
+const FC = "2f356bb4eeb6b2a2d7985825f68d88025a15d61b3018143c641c692de9da7c7a"
+
 type Asset = {url: Str, size: Int, sha256: Str}
 
 proc verify(file: Path, digest: Str) {
@@ -54,6 +58,7 @@ proc kvm(root: Path, oracle: Bool) {
   fail "KVM UAPI mismatch" unless hash.sha256(layout).hex() == "d9c2e362a6b25311ed7da281f0b9b05b7c3cafa8e93233552085da602c10b79a"
   run --timeout=15s gcc -Wall -Wextra -Werror -nostdinc -isystem $headers -idirafter uapi -fno-pie -c $source -o kvm.o
   run --timeout=25s $driver -static --link-receipt link.json kvm.o -o kvm
+  let binary = hash.sha256(p"kvm")?.hex()
   let nonce = random.secure_bytes(16)?.hex()
   p"challenge".write(nonce)
   let assembly = root / "tests/host/nonce.S"
@@ -66,15 +71,16 @@ proc kvm(root: Path, oracle: Bool) {
   run /usr/bin/objcopy -O binary -j .text --pad-to 0x101000 guest page
   let page = p"page"
   fail "wrong guest page size" unless page.read_bytes()?.len() == 4096
+  witness.check_binary(p"kvm", binary, FC)
   let receipt = run.capture --text --timeout=5s env -i ./kvm < $page
   let serial = bytes.from_text(f"{nonce}\n")
-  let events = [f"1016 {serial.byte_at(i) ?? -1}\n" for i in range(serial.len())]
-  fail f"KVM run failed {receipt.stderr}" unless receipt.status.ok and receipt.stdout == events.join("") + "100 254\n"
-  print f"L-X86 KVM nonce={nonce} guest={hash.sha256(p"guest")?.hex()} binary={hash.sha256(p"kvm")?.hex()}"
+  fail f"KVM run failed {receipt.stderr}" unless receipt.status.ok and receipt.stderr == ""
+  witness.check_io(nonce, receipt.stdout)
+  print f"L-X86 KVM nonce={nonce} guest={hash.sha256(p"guest")?.hex()} binary={binary}"
   if oracle {
     unpack(pins["firecracker"], cache, p"reference")
     let fc = p"reference/release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64"
-    verify(fc, "2f356bb4eeb6b2a2d7985825f68d88025a15d61b3018143c641c692de9da7c7a")
+    verify(fc, FC)
     p"config.json".write("""{"boot-source":{"kernel_image_path":"guest","boot_args":"console=ttyS0"},"machine-config":{"vcpu_count":1,"mem_size_mib":64},"drives":[]}""")
     let empty = p"/dev/null"
     let reply = run.capture --bytes --timeout=5s env -i $fc --no-api --config-file config.json --level Error < $empty

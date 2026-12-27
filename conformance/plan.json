@@ -1,0 +1,982 @@
+{
+  "version": 1,
+  "units": {
+    "host": {
+      "paths": [
+        "src/host"
+      ],
+      "needs": [],
+      "cases": [
+        "L-X86:ABI/create",
+        "L-X86:ABI/map",
+        "L-X86:ABI/registers",
+        "L-X86:ABI/run",
+        "L-X86:ABI/exit",
+        "L-X86:ABI/interrupt",
+        "L-X86:ABI/cancel",
+        "L-X86:ABI/cleanup",
+        "L-X86:ABI/bad-layout",
+        "L-X86:ABI/missing-capability",
+        "L-ARM:ABI/create",
+        "L-ARM:ABI/map",
+        "L-ARM:ABI/registers",
+        "L-ARM:ABI/run",
+        "L-ARM:ABI/exit",
+        "L-ARM:ABI/interrupt",
+        "L-ARM:ABI/cancel",
+        "L-ARM:ABI/cleanup",
+        "L-ARM:ABI/bad-layout",
+        "L-ARM:ABI/missing-capability",
+        "M-ARM:ABI/create",
+        "M-ARM:ABI/map",
+        "M-ARM:ABI/registers",
+        "M-ARM:ABI/run",
+        "M-ARM:ABI/exit",
+        "M-ARM:ABI/interrupt",
+        "M-ARM:ABI/cancel",
+        "M-ARM:ABI/cleanup",
+        "M-ARM:ABI/bad-layout",
+        "M-ARM:ABI/missing-capability",
+        "L-X86:ABI/kvm-api",
+        "L-X86:ABI/crabc-runtime",
+        "L-ARM:ABI/kvm-api",
+        "L-ARM:ABI/crabc-runtime",
+        "M-ARM:ABI/entitlement-refusal",
+        "U:ABI/layout"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "boot-x86": {
+      "paths": [
+        "src/boot/x86"
+      ],
+      "needs": [
+        "host"
+      ],
+      "cases": [
+        "L-X86:BOOT-X86/linux",
+        "L-X86:BOOT-X86/pvh",
+        "L-X86:BOOT-X86/asterinas",
+        "L-X86:BOOT-X86/initramfs",
+        "L-X86:BOOT-X86/arguments",
+        "L-X86:BOOT-X86/smp1",
+        "L-X86:BOOT-X86/smp2",
+        "L-X86:BOOT-X86/smp4",
+        "L-X86:BOOT-X86/irq",
+        "L-X86:BOOT-X86/timer",
+        "L-X86:BOOT-X86/serial",
+        "L-X86:BOOT-X86/reboot",
+        "L-X86:BOOT-X86/shutdown",
+        "L-X86:BOOT-X86/invalid",
+        "L-X86:BOOT-X86/overlap",
+        "L-X86:BOOT-X86/truncated"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "api": {
+      "paths": [
+        "src/api"
+      ],
+      "needs": [],
+      "cases": [
+        "L-X86:CFG/api-sock",
+        "L-X86:CFG/id",
+        "L-X86:CFG/no-api",
+        "L-X86:CFG/config-file",
+        "L-X86:CFG/version",
+        "L-X86:CFG/machine",
+        "L-X86:CFG/boot",
+        "L-X86:CFG/drive-ro",
+        "L-X86:CFG/drive-rw",
+        "L-X86:CFG/invalid",
+        "L-X86:CFG/duplicate",
+        "L-X86:CFG/oversized",
+        "L-X86:CFG/unknown",
+        "L-X86:CFG/wrong-state",
+        "L-X86:CFG/limits",
+        "L-X86:CFG/update",
+        "L-X86:CFG/missing",
+        "L-X86:CFG/logging",
+        "L-ARM:CFG/api-sock",
+        "L-ARM:CFG/id",
+        "L-ARM:CFG/no-api",
+        "L-ARM:CFG/config-file",
+        "L-ARM:CFG/version",
+        "L-ARM:CFG/machine",
+        "L-ARM:CFG/boot",
+        "L-ARM:CFG/drive-ro",
+        "L-ARM:CFG/drive-rw",
+        "L-ARM:CFG/invalid",
+        "L-ARM:CFG/duplicate",
+        "L-ARM:CFG/oversized",
+        "L-ARM:CFG/unknown",
+        "L-ARM:CFG/wrong-state",
+        "L-ARM:CFG/limits",
+        "L-ARM:CFG/update",
+        "L-ARM:CFG/missing",
+        "L-ARM:CFG/logging",
+        "M-ARM:CFG/api-sock",
+        "M-ARM:CFG/id",
+        "M-ARM:CFG/no-api",
+        "M-ARM:CFG/config-file",
+        "M-ARM:CFG/version",
+        "M-ARM:CFG/machine",
+        "M-ARM:CFG/boot",
+        "M-ARM:CFG/drive-ro",
+        "M-ARM:CFG/drive-rw",
+        "M-ARM:CFG/invalid",
+        "M-ARM:CFG/duplicate",
+        "M-ARM:CFG/oversized",
+        "M-ARM:CFG/unknown",
+        "M-ARM:CFG/wrong-state",
+        "M-ARM:CFG/limits",
+        "M-ARM:CFG/update",
+        "M-ARM:CFG/missing",
+        "M-ARM:CFG/logging",
+        "L-X86:API/get-instance",
+        "L-X86:API/get-machine",
+        "L-X86:API/put-machine",
+        "L-X86:API/put-boot",
+        "L-X86:API/put-drive",
+        "L-X86:API/patch-drive",
+        "L-X86:API/start",
+        "L-X86:API/pause",
+        "L-X86:API/resume",
+        "L-X86:API/create",
+        "L-X86:API/load",
+        "L-X86:API/override",
+        "L-X86:API/fragmented",
+        "L-X86:API/method",
+        "L-X86:API/route",
+        "L-X86:API/body",
+        "L-X86:API/disconnect",
+        "L-X86:API/repeated",
+        "L-X86:API/unsupported",
+        "L-ARM:API/get-instance",
+        "L-ARM:API/get-machine",
+        "L-ARM:API/put-machine",
+        "L-ARM:API/put-boot",
+        "L-ARM:API/put-drive",
+        "L-ARM:API/patch-drive",
+        "L-ARM:API/start",
+        "L-ARM:API/pause",
+        "L-ARM:API/resume",
+        "L-ARM:API/create",
+        "L-ARM:API/load",
+        "L-ARM:API/override",
+        "L-ARM:API/fragmented",
+        "L-ARM:API/method",
+        "L-ARM:API/route",
+        "L-ARM:API/body",
+        "L-ARM:API/disconnect",
+        "L-ARM:API/repeated",
+        "L-ARM:API/unsupported",
+        "M-ARM:API/get-instance",
+        "M-ARM:API/get-machine",
+        "M-ARM:API/put-machine",
+        "M-ARM:API/put-boot",
+        "M-ARM:API/put-drive",
+        "M-ARM:API/patch-drive",
+        "M-ARM:API/start",
+        "M-ARM:API/pause",
+        "M-ARM:API/resume",
+        "M-ARM:API/create",
+        "M-ARM:API/load",
+        "M-ARM:API/override",
+        "M-ARM:API/fragmented",
+        "M-ARM:API/method",
+        "M-ARM:API/route",
+        "M-ARM:API/body",
+        "M-ARM:API/disconnect",
+        "M-ARM:API/repeated",
+        "M-ARM:API/unsupported",
+        "U:CFG/bounded-json",
+        "U:CFG/duplicate",
+        "U:CFG/unknown",
+        "U:CFG/missing",
+        "U:API/state",
+        "U:API/fragmented",
+        "L-X86:API/refuse-uefi",
+        "L-X86:API/refuse-vhost-user",
+        "L-X86:API/refuse-async",
+        "L-X86:API/refuse-gdb",
+        "L-X86:API/refuse-nested",
+        "L-X86:API/refuse-cpu-template",
+        "L-X86:API/refuse-mmds",
+        "L-X86:API/refuse-balloon",
+        "L-X86:API/refuse-pmem",
+        "L-X86:API/refuse-hotplug",
+        "L-X86:API/refuse-entropy",
+        "L-X86:API/refuse-rate-limit",
+        "L-X86:API/refuse-huge-pages",
+        "L-X86:API/refuse-uffd",
+        "L-X86:API/refuse-external-state",
+        "L-X86:API/refuse-passthrough",
+        "L-ARM:API/refuse-pci",
+        "L-ARM:API/refuse-uefi",
+        "L-ARM:API/refuse-vhost-user",
+        "L-ARM:API/refuse-async",
+        "L-ARM:API/refuse-gdb",
+        "L-ARM:API/refuse-nested",
+        "L-ARM:API/refuse-cpu-template",
+        "L-ARM:API/refuse-mmds",
+        "L-ARM:API/refuse-balloon",
+        "L-ARM:API/refuse-pmem",
+        "L-ARM:API/refuse-hotplug",
+        "L-ARM:API/refuse-entropy",
+        "L-ARM:API/refuse-rate-limit",
+        "L-ARM:API/refuse-huge-pages",
+        "L-ARM:API/refuse-uffd",
+        "L-ARM:API/refuse-external-state",
+        "L-ARM:API/refuse-passthrough",
+        "M-ARM:API/refuse-pci",
+        "M-ARM:API/refuse-uefi",
+        "M-ARM:API/refuse-vhost-user",
+        "M-ARM:API/refuse-async",
+        "M-ARM:API/refuse-gdb",
+        "M-ARM:API/refuse-nested",
+        "M-ARM:API/refuse-cpu-template",
+        "M-ARM:API/refuse-mmds",
+        "M-ARM:API/refuse-balloon",
+        "M-ARM:API/refuse-pmem",
+        "M-ARM:API/refuse-hotplug",
+        "M-ARM:API/refuse-entropy",
+        "M-ARM:API/refuse-rate-limit",
+        "M-ARM:API/refuse-huge-pages",
+        "M-ARM:API/refuse-uffd",
+        "M-ARM:API/refuse-external-state",
+        "M-ARM:API/refuse-passthrough",
+        "L-X86:CFG/enable-pci",
+        "L-X86:CFG/log-path",
+        "L-X86:CFG/warning-level"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "memory-queue": {
+      "paths": [
+        "src/memory",
+        "src/virtio/queue"
+      ],
+      "needs": [],
+      "cases": [
+        "L-X86:RAM/overflow",
+        "L-X86:RAM/edge",
+        "L-X86:RAM/hole",
+        "L-X86:RAM/alignment",
+        "L-X86:RAM/permissions",
+        "L-X86:RAM/lifetime",
+        "L-X86:RAM/zero",
+        "L-X86:RAM/isolation",
+        "L-X86:RAM/mutation",
+        "L-ARM:RAM/overflow",
+        "L-ARM:RAM/edge",
+        "L-ARM:RAM/hole",
+        "L-ARM:RAM/alignment",
+        "L-ARM:RAM/permissions",
+        "L-ARM:RAM/lifetime",
+        "L-ARM:RAM/zero",
+        "L-ARM:RAM/isolation",
+        "L-ARM:RAM/mutation",
+        "M-ARM:RAM/overflow",
+        "M-ARM:RAM/edge",
+        "M-ARM:RAM/hole",
+        "M-ARM:RAM/alignment",
+        "M-ARM:RAM/permissions",
+        "M-ARM:RAM/lifetime",
+        "M-ARM:RAM/zero",
+        "M-ARM:RAM/isolation",
+        "M-ARM:RAM/mutation",
+        "U:RAM/overflow",
+        "U:RAM/edge",
+        "U:RAM/hole",
+        "U:RAM/alignment",
+        "U:RAM/permissions",
+        "U:RAM/lifetime",
+        "U:RAM/zero",
+        "U:RAM/isolation",
+        "U:RAM/mutation",
+        "L-X86:VQ/split",
+        "L-X86:VQ/cycle",
+        "L-X86:VQ/index",
+        "L-X86:VQ/length",
+        "L-X86:VQ/order",
+        "L-X86:VQ/avail-wrap",
+        "L-X86:VQ/used-wrap",
+        "L-X86:VQ/notify",
+        "L-X86:VQ/reset",
+        "L-X86:VQ/malformed",
+        "L-X86:VQ/concurrency",
+        "L-ARM:VQ/split",
+        "L-ARM:VQ/cycle",
+        "L-ARM:VQ/index",
+        "L-ARM:VQ/length",
+        "L-ARM:VQ/order",
+        "L-ARM:VQ/avail-wrap",
+        "L-ARM:VQ/used-wrap",
+        "L-ARM:VQ/notify",
+        "L-ARM:VQ/reset",
+        "L-ARM:VQ/malformed",
+        "L-ARM:VQ/concurrency",
+        "M-ARM:VQ/split",
+        "M-ARM:VQ/cycle",
+        "M-ARM:VQ/index",
+        "M-ARM:VQ/length",
+        "M-ARM:VQ/order",
+        "M-ARM:VQ/avail-wrap",
+        "M-ARM:VQ/used-wrap",
+        "M-ARM:VQ/notify",
+        "M-ARM:VQ/reset",
+        "M-ARM:VQ/malformed",
+        "M-ARM:VQ/concurrency",
+        "U:VQ/split",
+        "U:VQ/cycle",
+        "U:VQ/index",
+        "U:VQ/length",
+        "U:VQ/order",
+        "U:VQ/avail-wrap",
+        "U:VQ/used-wrap",
+        "U:VQ/notify",
+        "U:VQ/reset",
+        "U:VQ/malformed",
+        "U:VQ/concurrency"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "serial-irq": {
+      "paths": [
+        "src/devices/serial",
+        "src/devices/irq"
+      ],
+      "needs": [
+        "host"
+      ],
+      "cases": [
+        "L-X86:IRQ/delivery",
+        "L-X86:IRQ/ack",
+        "L-X86:IRQ/timer",
+        "L-X86:IRQ/serial-in",
+        "L-X86:IRQ/serial-out",
+        "L-X86:IRQ/shutdown",
+        "L-X86:IRQ/cancel",
+        "L-X86:IRQ/pause-wakeup",
+        "L-ARM:IRQ/delivery",
+        "L-ARM:IRQ/ack",
+        "L-ARM:IRQ/timer",
+        "L-ARM:IRQ/serial-in",
+        "L-ARM:IRQ/serial-out",
+        "L-ARM:IRQ/shutdown",
+        "L-ARM:IRQ/cancel",
+        "L-ARM:IRQ/pause-wakeup",
+        "M-ARM:IRQ/delivery",
+        "M-ARM:IRQ/ack",
+        "M-ARM:IRQ/timer",
+        "M-ARM:IRQ/serial-in",
+        "M-ARM:IRQ/serial-out",
+        "M-ARM:IRQ/shutdown",
+        "M-ARM:IRQ/cancel",
+        "M-ARM:IRQ/pause-wakeup"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "block": {
+      "paths": [
+        "src/devices/block"
+      ],
+      "needs": [
+        "memory-queue"
+      ],
+      "cases": [
+        "L-X86:BLK/read",
+        "L-X86:BLK/write",
+        "L-X86:BLK/flush",
+        "L-X86:BLK/error",
+        "L-X86:BLK/readonly",
+        "L-X86:BLK/capacity",
+        "L-X86:BLK/boundary",
+        "L-X86:BLK/scatter-gather",
+        "L-X86:BLK/multiple",
+        "L-X86:BLK/reset",
+        "L-X86:BLK/cancel",
+        "L-X86:BLK/failed",
+        "L-X86:BLK/isolation",
+        "L-ARM:BLK/read",
+        "L-ARM:BLK/write",
+        "L-ARM:BLK/flush",
+        "L-ARM:BLK/error",
+        "L-ARM:BLK/readonly",
+        "L-ARM:BLK/capacity",
+        "L-ARM:BLK/boundary",
+        "L-ARM:BLK/scatter-gather",
+        "L-ARM:BLK/multiple",
+        "L-ARM:BLK/reset",
+        "L-ARM:BLK/cancel",
+        "L-ARM:BLK/failed",
+        "L-ARM:BLK/isolation",
+        "M-ARM:BLK/read",
+        "M-ARM:BLK/write",
+        "M-ARM:BLK/flush",
+        "M-ARM:BLK/error",
+        "M-ARM:BLK/readonly",
+        "M-ARM:BLK/capacity",
+        "M-ARM:BLK/boundary",
+        "M-ARM:BLK/scatter-gather",
+        "M-ARM:BLK/multiple",
+        "M-ARM:BLK/reset",
+        "M-ARM:BLK/cancel",
+        "M-ARM:BLK/failed",
+        "M-ARM:BLK/isolation",
+        "U:BLK/read",
+        "U:BLK/write",
+        "U:BLK/flush",
+        "U:BLK/error",
+        "U:BLK/readonly",
+        "U:BLK/capacity",
+        "U:BLK/boundary",
+        "U:BLK/scatter-gather",
+        "U:BLK/multiple",
+        "U:BLK/reset",
+        "U:BLK/cancel",
+        "U:BLK/failed",
+        "U:BLK/isolation"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "cold-boot": {
+      "paths": [
+        "src/lifecycle",
+        "src/main.xsh"
+      ],
+      "needs": [
+        "boot-x86",
+        "api",
+        "memory-queue",
+        "serial-irq",
+        "block",
+        "pci"
+      ],
+      "cases": [
+        "L-X86:CONSUMER/cold-linux",
+        "L-X86:CONSUMER/cold-asterinas"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "boot-arm64": {
+      "paths": [
+        "src/boot/arm64"
+      ],
+      "needs": [
+        "host"
+      ],
+      "cases": [
+        "L-ARM:BOOT-ARM/dtb",
+        "L-ARM:BOOT-ARM/kernel",
+        "L-ARM:BOOT-ARM/initramfs",
+        "L-ARM:BOOT-ARM/gic",
+        "L-ARM:BOOT-ARM/timer",
+        "L-ARM:BOOT-ARM/serial",
+        "L-ARM:BOOT-ARM/smp",
+        "L-ARM:BOOT-ARM/shutdown",
+        "L-ARM:BOOT-ARM/invalid",
+        "M-ARM:BOOT-ARM/dtb",
+        "M-ARM:BOOT-ARM/kernel",
+        "M-ARM:BOOT-ARM/initramfs",
+        "M-ARM:BOOT-ARM/gic",
+        "M-ARM:BOOT-ARM/timer",
+        "M-ARM:BOOT-ARM/serial",
+        "M-ARM:BOOT-ARM/smp",
+        "M-ARM:BOOT-ARM/shutdown",
+        "M-ARM:BOOT-ARM/invalid"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "hvf-boot": {
+      "paths": [
+        "src/platform/hvf"
+      ],
+      "needs": [
+        "boot-arm64",
+        "serial-irq"
+      ],
+      "cases": [
+        "M-ARM:BOOT-ARM/hvf-linux",
+        "M-ARM:BOOT-ARM/hvf-devices"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "net": {
+      "paths": [
+        "src/devices/net"
+      ],
+      "needs": [
+        "memory-queue"
+      ],
+      "cases": [
+        "L-X86:NET/tap",
+        "L-X86:NET/disabled",
+        "L-X86:NET/transmit",
+        "L-X86:NET/receive",
+        "L-X86:NET/link",
+        "L-X86:NET/reset",
+        "L-X86:NET/malformed",
+        "L-X86:NET/bounded",
+        "L-X86:NET/egress",
+        "L-X86:NET/socket-isolation",
+        "L-ARM:NET/tap",
+        "L-ARM:NET/disabled",
+        "L-ARM:NET/transmit",
+        "L-ARM:NET/receive",
+        "L-ARM:NET/link",
+        "L-ARM:NET/reset",
+        "L-ARM:NET/malformed",
+        "L-ARM:NET/bounded",
+        "L-ARM:NET/egress",
+        "L-ARM:NET/socket-isolation",
+        "M-ARM:NET/disabled",
+        "M-ARM:NET/refuse",
+        "U:NET/malformed"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "vsock": {
+      "paths": [
+        "src/devices/vsock"
+      ],
+      "needs": [
+        "memory-queue"
+      ],
+      "cases": [
+        "L-X86:VSOCK/host",
+        "L-X86:VSOCK/guest",
+        "L-X86:VSOCK/bidirectional",
+        "L-X86:VSOCK/eof",
+        "L-X86:VSOCK/reset",
+        "L-X86:VSOCK/cid",
+        "L-X86:VSOCK/backpressure",
+        "L-X86:VSOCK/cancel",
+        "L-X86:VSOCK/policy",
+        "L-X86:VSOCK/snapshot-disconnect",
+        "L-ARM:VSOCK/host",
+        "L-ARM:VSOCK/guest",
+        "L-ARM:VSOCK/bidirectional",
+        "L-ARM:VSOCK/eof",
+        "L-ARM:VSOCK/reset",
+        "L-ARM:VSOCK/cid",
+        "L-ARM:VSOCK/backpressure",
+        "L-ARM:VSOCK/cancel",
+        "L-ARM:VSOCK/policy",
+        "L-ARM:VSOCK/snapshot-disconnect",
+        "M-ARM:VSOCK/host",
+        "M-ARM:VSOCK/guest",
+        "M-ARM:VSOCK/bidirectional",
+        "M-ARM:VSOCK/eof",
+        "M-ARM:VSOCK/reset",
+        "M-ARM:VSOCK/cid",
+        "M-ARM:VSOCK/backpressure",
+        "M-ARM:VSOCK/cancel",
+        "M-ARM:VSOCK/policy",
+        "M-ARM:VSOCK/snapshot-disconnect"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "confinement": {
+      "paths": [
+        "src/security",
+        "native/security"
+      ],
+      "needs": [
+        "host"
+      ],
+      "cases": [
+        "L-X86:SEC/nonroot",
+        "L-X86:SEC/path",
+        "L-X86:SEC/symlink",
+        "L-X86:SEC/fd",
+        "L-X86:SEC/socket",
+        "L-X86:SEC/secret",
+        "L-X86:SEC/network-grant",
+        "L-X86:SEC/quotas",
+        "L-X86:SEC/reap",
+        "L-X86:SEC/malformed",
+        "L-ARM:SEC/nonroot",
+        "L-ARM:SEC/path",
+        "L-ARM:SEC/symlink",
+        "L-ARM:SEC/fd",
+        "L-ARM:SEC/socket",
+        "L-ARM:SEC/secret",
+        "L-ARM:SEC/network-grant",
+        "L-ARM:SEC/quotas",
+        "L-ARM:SEC/reap",
+        "L-ARM:SEC/malformed",
+        "M-ARM:SEC/nonroot",
+        "M-ARM:SEC/path",
+        "M-ARM:SEC/symlink",
+        "M-ARM:SEC/fd",
+        "M-ARM:SEC/socket",
+        "M-ARM:SEC/secret",
+        "M-ARM:SEC/network-grant",
+        "M-ARM:SEC/quotas",
+        "M-ARM:SEC/reap",
+        "M-ARM:SEC/malformed",
+        "L-X86:SEC/no-new-privs",
+        "L-X86:SEC/thread-filter",
+        "L-X86:SEC/allowed",
+        "L-X86:SEC/denied",
+        "L-X86:SEC/jail",
+        "L-ARM:SEC/no-new-privs",
+        "L-ARM:SEC/thread-filter",
+        "L-ARM:SEC/allowed",
+        "L-ARM:SEC/denied",
+        "L-ARM:SEC/jail",
+        "M-ARM:SEC/entitlement",
+        "M-ARM:SEC/filesystem",
+        "M-ARM:SEC/network",
+        "U:SEC/deny-default"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "state": {
+      "paths": [
+        "src/snapshot/state"
+      ],
+      "needs": [
+        "host"
+      ],
+      "cases": [
+        "L-X86:SNAP/codec",
+        "L-X86:SNAP/cpu",
+        "L-X86:SNAP/interrupt",
+        "L-X86:SNAP/timer",
+        "L-X86:SNAP/devices",
+        "L-X86:SNAP/incompatible-cpu",
+        "L-X86:SNAP/incompatible-abi",
+        "L-X86:SNAP/version",
+        "L-X86:SNAP/unknown",
+        "L-X86:SNAP/truncated",
+        "L-ARM:SNAP/codec",
+        "L-ARM:SNAP/cpu",
+        "L-ARM:SNAP/interrupt",
+        "L-ARM:SNAP/timer",
+        "L-ARM:SNAP/devices",
+        "L-ARM:SNAP/incompatible-cpu",
+        "L-ARM:SNAP/incompatible-abi",
+        "L-ARM:SNAP/version",
+        "L-ARM:SNAP/unknown",
+        "L-ARM:SNAP/truncated",
+        "M-ARM:SNAP/codec",
+        "M-ARM:SNAP/cpu",
+        "M-ARM:SNAP/interrupt",
+        "M-ARM:SNAP/timer",
+        "M-ARM:SNAP/devices",
+        "M-ARM:SNAP/incompatible-cpu",
+        "M-ARM:SNAP/incompatible-abi",
+        "M-ARM:SNAP/version",
+        "M-ARM:SNAP/unknown",
+        "M-ARM:SNAP/truncated",
+        "U:SNAP/codec",
+        "U:SNAP/cpu",
+        "U:SNAP/interrupt",
+        "U:SNAP/timer",
+        "U:SNAP/devices",
+        "U:SNAP/incompatible-cpu",
+        "U:SNAP/incompatible-abi",
+        "U:SNAP/version",
+        "U:SNAP/unknown",
+        "U:SNAP/truncated"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "snapshot-store": {
+      "paths": [
+        "src/snapshot/store"
+      ],
+      "needs": [
+        "memory-queue"
+      ],
+      "cases": [
+        "L-X86:SNAP/dirty",
+        "L-X86:SNAP/host-writes",
+        "L-X86:SNAP/full",
+        "L-X86:SNAP/diff",
+        "L-X86:SNAP/file-memory",
+        "L-X86:SNAP/flush",
+        "L-X86:SNAP/writable-copies",
+        "L-X86:SNAP/missing-memory",
+        "L-X86:SNAP/truncated-memory",
+        "L-X86:SNAP/crash",
+        "L-ARM:SNAP/dirty",
+        "L-ARM:SNAP/host-writes",
+        "L-ARM:SNAP/full",
+        "L-ARM:SNAP/diff",
+        "L-ARM:SNAP/file-memory",
+        "L-ARM:SNAP/flush",
+        "L-ARM:SNAP/writable-copies",
+        "L-ARM:SNAP/missing-memory",
+        "L-ARM:SNAP/truncated-memory",
+        "L-ARM:SNAP/crash",
+        "M-ARM:SNAP/dirty",
+        "M-ARM:SNAP/host-writes",
+        "M-ARM:SNAP/full",
+        "M-ARM:SNAP/diff",
+        "M-ARM:SNAP/file-memory",
+        "M-ARM:SNAP/flush",
+        "M-ARM:SNAP/writable-copies",
+        "M-ARM:SNAP/missing-memory",
+        "M-ARM:SNAP/truncated-memory",
+        "M-ARM:SNAP/crash"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "snapshot": {
+      "paths": [
+        "src/snapshot/control"
+      ],
+      "needs": [
+        "state",
+        "snapshot-store",
+        "cold-boot",
+        "net",
+        "vsock"
+      ],
+      "cases": [
+        "L-X86:SNAP/pause",
+        "L-X86:SNAP/resume",
+        "L-X86:SNAP/create",
+        "L-X86:SNAP/load",
+        "L-X86:SNAP/override",
+        "L-X86:SNAP/repeated",
+        "L-X86:SNAP/quiescence",
+        "L-X86:SNAP/invalid",
+        "L-ARM:SNAP/pause",
+        "L-ARM:SNAP/resume",
+        "L-ARM:SNAP/create",
+        "L-ARM:SNAP/load",
+        "L-ARM:SNAP/override",
+        "L-ARM:SNAP/repeated",
+        "L-ARM:SNAP/quiescence",
+        "L-ARM:SNAP/invalid",
+        "M-ARM:SNAP/pause",
+        "M-ARM:SNAP/resume",
+        "M-ARM:SNAP/create",
+        "M-ARM:SNAP/load",
+        "M-ARM:SNAP/override",
+        "M-ARM:SNAP/repeated",
+        "M-ARM:SNAP/quiescence",
+        "M-ARM:SNAP/invalid",
+        "L-X86:PCI/bar-snapshot",
+        "L-X86:PCI/drive-override",
+        "L-X86:PCI/restore"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "laputa-parity": {
+      "paths": [
+        "conformance/consumer"
+      ],
+      "needs": [
+        "cold-boot",
+        "confinement",
+        "snapshot"
+      ],
+      "cases": [
+        "L-X86:CONSUMER/linux-barrier",
+        "L-X86:CONSUMER/linux-trust",
+        "L-X86:CONSUMER/linux-restore",
+        "L-X86:CONSUMER/linux-isolation",
+        "L-X86:CONSUMER/linux-cache",
+        "L-X86:CONSUMER/linux-cleanup",
+        "L-X86:CONSUMER/asterinas-barrier",
+        "L-X86:CONSUMER/asterinas-trust",
+        "L-X86:CONSUMER/asterinas-restore",
+        "L-X86:CONSUMER/asterinas-isolation",
+        "L-X86:CONSUMER/asterinas-cache",
+        "L-X86:CONSUMER/asterinas-cleanup"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "qualification": {
+      "paths": [
+        "conformance/qualification"
+      ],
+      "needs": [
+        "laputa-parity",
+        "hvf-boot"
+      ],
+      "cases": [
+        "L-X86:PROVENANCE/runtime",
+        "L-X86:PROVENANCE/sysroot",
+        "L-X86:PROVENANCE/exec-chain",
+        "L-X86:PROVENANCE/candidate",
+        "L-X86:PROVENANCE/wrong",
+        "L-X86:PROVENANCE/missing",
+        "L-X86:PROVENANCE/hung",
+        "L-X86:PROVENANCE/recognition",
+        "L-ARM:PROVENANCE/runtime",
+        "L-ARM:PROVENANCE/sysroot",
+        "L-ARM:PROVENANCE/exec-chain",
+        "L-ARM:PROVENANCE/candidate",
+        "L-ARM:PROVENANCE/wrong",
+        "L-ARM:PROVENANCE/missing",
+        "L-ARM:PROVENANCE/hung",
+        "L-ARM:PROVENANCE/recognition",
+        "M-ARM:PROVENANCE/runtime",
+        "M-ARM:PROVENANCE/sysroot",
+        "M-ARM:PROVENANCE/exec-chain",
+        "M-ARM:PROVENANCE/candidate",
+        "M-ARM:PROVENANCE/wrong",
+        "M-ARM:PROVENANCE/missing",
+        "M-ARM:PROVENANCE/hung",
+        "M-ARM:PROVENANCE/recognition"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    },
+    "pci": {
+      "paths": [
+        "src/virtio/pci"
+      ],
+      "needs": [
+        "memory-queue",
+        "serial-irq",
+        "block"
+      ],
+      "cases": [
+        "L-X86:PCI/root",
+        "L-X86:PCI/disabled",
+        "L-X86:PCI/bar-relocate",
+        "L-X86:PCI/bar-refuse",
+        "L-X86:PCI/queue-immutable",
+        "L-X86:PCI/notifications",
+        "L-X86:PCI/msix",
+        "L-X86:PCI/store-read",
+        "L-X86:PCI/store-write",
+        "L-X86:PCI/store-flush"
+      ],
+      "interfaces": [
+        "src/contracts"
+      ],
+      "stop": [
+        "shared contract or proof missing",
+        "two attempts without progress",
+        "scope or isolation change"
+      ]
+    }
+  }
+}

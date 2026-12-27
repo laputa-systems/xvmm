@@ -1,9 +1,18 @@
 use hillclimb
+use witness
 
-exit 2 unless args == ["check"]
+exit 2 unless args == ["check"] or args == ["status"] or args == ["preflight"]
 let controller = hillclimb.resolve()?
 let runtime = applet.current_exe()?
-cd (controller) {
-  run --timeout=30s $runtime tools/hillclimb/test.xsh
+let modules = controller / "tools/hillclimb"
+if args != ["status"] {
+  witness.controls()
+  cd (controller) {
+    run --timeout=30s $runtime tools/hillclimb/test.xsh
+  }
+  print f"shared controller verified {controller} runtime {runtime}"
 }
-print f"shared controller verified {controller} runtime {runtime}"
+env ({XSH_MODULE_PATH: f"{modules}"}) {
+  run --timeout=15s $runtime dev/status.xsh
+}
+exit 1 if args == ["preflight"]
