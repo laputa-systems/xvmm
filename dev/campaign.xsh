@@ -9,6 +9,9 @@ if args != ["status"] {
   witness.controls()
   cd (controller) {
     run --timeout=30s $runtime tools/hillclimb/test.xsh
+    env ({GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1"}) {
+      run --timeout=90s $runtime tools/hillclimb/integration.xsh
+    }
   }
   print f"shared controller verified {controller} runtime {runtime}"
 }
