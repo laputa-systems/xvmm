@@ -80,6 +80,15 @@ proc kvm(root: Path, oracle: Bool) {
   witness.check_io(nonce, receipt.stdout)
   print f"L-X86 KVM immediate-exit-then-run nonce={nonce} guest={hash.sha256(p"guest")?.hex()} binary={binary}"
   if oracle {
+    let negative = p"missing-newline"
+    run /usr/bin/as --64 --defsym OMIT_NEWLINE=1 $assembly -o negative.o
+    run /usr/bin/ld -T $script negative.o -o negative.elf
+    run /usr/bin/objcopy -O binary -j .text --pad-to 0x101000 negative.elf $negative
+    let faulty = run.capture --text --timeout=5s env -i ./kvm < $negative
+    fail "negative guest failed to execute" unless faulty.status.ok and faulty.stderr == ""
+    fail "unexpected control trace" unless faulty.stdout == receipt.stdout.replace("1016 10\n", with: "")
+    fail "accepted truncated guest output" unless witness.check_io(nonce, faulty.stdout) is Err(_)
+    print f"L-X86 rejected truncated serial guest={hash.sha256(negative)?.hex()}"
     unpack(pins["firecracker"], cache, p"reference")
     let fc = p"reference/release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64"
     verify(fc, FC)

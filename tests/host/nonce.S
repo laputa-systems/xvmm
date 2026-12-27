@@ -10,7 +10,11 @@
 _start:
     mov $0x3f8, %dx
     mov $challenge, %esi
+.ifdef OMIT_NEWLINE
+    mov $32, %ecx
+.else
     mov $33, %ecx
+.endif
 1:  lodsb
     out %al, %dx
     loop 1b
