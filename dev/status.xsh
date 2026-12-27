@@ -5,7 +5,13 @@ type Baseline = {plan: Str, inventory: Str, native: List[Str]}
 let manifest = p"conformance/plan.json"
 let inventory = p"conformance/upstream.tsv"
 let baseline = json.read(p"conformance/baseline.json")?.require_exact(Baseline)?
-exit 1 unless baseline.plan == hash.sha256(manifest)?.hex() and baseline.inventory == hash.sha256(inventory)?.hex()
+proc verify_pin(file: Path, expected: Str) {
+  fail f"baseline digest mismatch for {file}" unless expected == hash.sha256(file)?.hex()
+}
+
+verify_pin(manifest, baseline.plan)
+verify_pin(inventory, baseline.inventory)
+assert verify_pin(inventory, baseline.plan) is Err(_)
 let graph = json.read(manifest)?.require_exact(plan.Plan)?
 let ids = collect {
   for entry in graph.units {
@@ -13,21 +19,34 @@ let ids = collect {
   }
 }
 plan.validate(graph, ids)
+proc validate_row(row: Str, ids: List[Str], seen: Map[Bool]) -> Result[Str] {
+  let fields = row.split("\t")
+  fail f"malformed inventory row {row}" unless fields.len() == 3 and !fields[0].is_empty() and !fields[2].is_empty()
+  fail f"duplicate test {fields[0]}" if fields[0] in seen
+  let disposition = fields[1]
+  fail f"unknown disposition {row}" unless disposition in ["review", "adapt", "refuse", "replay", "exclude", "defer"]
+  if disposition in ["replay", "adapt", "refuse"] {
+    for id in fields[2].split(",") { fail f"unknown case {id} in {row}" unless id in ids }
+  }
+  Ok(disposition)
+}
+
 var seen: Map[Bool] = {}
 var counts: Map[Int] = {}
 for row in inventory.lines()? {
-  let fields = row.split("\t")
-  exit 1 unless fields.len() == 3 and fields[0] not in seen and !fields[2].is_empty()
-  let disposition = fields[1]
-  exit 1 unless disposition in ["review", "adapt", "refuse", "replay", "exclude", "defer"]
-  if disposition in ["replay", "adapt", "refuse"] {
-    for id in fields[2].split(",") { exit 1 unless id in ids }
-  }
-  seen[fields[0]] = true
+  let disposition = validate_row(row, ids, seen)?
+  seen[row.split("\t")[0]] = true
   counts[disposition] = (counts.get(disposition) ?? 0) + 1
 }
+assert validate_row("broken", ids, {}) is Err(_)
+assert validate_row("x\treplay\tmissing", ids, {}) is Err(_)
+assert validate_row("x\tunknown\twhy", ids, {}) is Err(_)
+assert validate_row("x\texclude\twhy", ids, {x: true}) is Err(_)
 print f"Firecracker functions={seen.len()} {json.encode(counts)?}"
-exit 1 unless baseline.native.is_empty()
+if !baseline.native.is_empty() {
+  eprint "bootstrap refuses native claims without independent reports"
+  exit 1
+}
 for profile in ["L-X86", "L-ARM", "M-ARM", "U"] {
   let required = [id for id in ids if id.starts_with(f"{profile}:")]
   print f"{profile} native=0 required={required.len()}"
