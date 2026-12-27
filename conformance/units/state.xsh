@@ -15,7 +15,7 @@ const EDX = 3
 pure patched(data: Bytes, index: Int, part: Bytes) -> Bytes { bytes.concat([data[..index], part, data[index + part.len()..]]) }
 
 pure word(data: Bytes, index: Int) -> Result[Int] {
-  guard let value = bytes.read_le(data, index, 4) else { fail f"no word at {index}" }
+  guard let value = bytes.read_le(data, 4, index) else { fail f"no word at {index}" }
   Ok(value)
 }
 

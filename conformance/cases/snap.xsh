@@ -106,7 +106,7 @@ proc altered_states(kit: guest.Kit, variants: List[Broken]) -> Result[Str] {
 }
 
 pure flipped(data: Bytes, index: Int) -> Result[Bytes] {
-  Ok(bytes.concat([data[..index], bytes.from_ints([((bytes.read_le(data, index, 1) ?? 0) + 1) % 256])?, data[index + 1..]]))
+  Ok(bytes.concat([data[..index], bytes.from_ints([((bytes.read_le(data, 1, index) ?? 0) + 1) % 256])?, data[index + 1..]]))
 }
 
 proc state_file(kit: guest.Kit, name: Str) -> Result[Str] {
@@ -335,7 +335,7 @@ proc created(kit: guest.Kit) -> Result[Str] {
 proc loaded(kit: guest.Kit) -> Result[Str] {
   let taken = capture.take(kit, [@capture.point(), probe.say("resumed")], machine: guest.Machine(vcpus: 2, memory: SMALL))?
   let waiting = guest.perform(guest.serve(kit)?, [
-    guest.restore(), session.get("/"), session.Type("x"), session.Absent("resumed"), guest.proceed(), session.Await("resumed"),
+    guest.restore(more: ",\"enable_diff_snapshots\":false,\"resume_vm\":false"), session.get("/"), session.Type("x"), session.Absent("resumed"), guest.proceed(), session.Await("resumed"),
   ])?
   let at_once = guest.perform(guest.serve(kit)?, [guest.restore(more: ",\"resume_vm\":true"), session.Type("x"), session.Await("resumed")])?
   let configured = guest.serve(kit)?

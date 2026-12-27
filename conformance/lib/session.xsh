@@ -13,9 +13,9 @@ export type Subject = {name: Str, program: List[Str], binds: List[Str]}
 ## of its own that holds the interface tap0 and the far end of it.
 export type Allowance = {kvm: Bool = true, network: Bool = false}
 
-## A running monitor. input is a descriptor of its standard input and wire one
-## of the far end of its network.
-export type Session = {dir: Path, pid: Int, input: Int, wire: Int}
+## A running monitor. input is a descriptor of its standard input, wire one of
+## the far end of its network and api the socket of its API.
+export type Session = {dir: Path, pid: Int, input: Int, wire: Int, api: Path}
 
 ## An API request. A null body sends none.
 export type Request = {method: Str, path: Str, body: Str?}
@@ -54,7 +54,8 @@ const POLL = 5ms
 # $0 is the case directory, $1 the runtime, $2 the program at the far end.
 const NETWORK = "echo 1 > /proc/sys/net/ipv6/conf/default/disable_ipv6 && /sbin/ip tuntap add dev tap0 mode tap user 0 && /sbin/ip link set tap0 up || exit; "
 const FAR_END = "\"$1\" \"$2\" < \"$0/wire\" > \"$0/frames\" & shift 2; until [ -s \"$0/frames\" ]; do sleep 0.01; done; "
-const ENDING = "\"$@\"; echo $? > \"$0/status\""
+# Nothing may depend on the file mode mask or use a descriptor it was not given.
+const ENDING = "umask 0; \"$@\" 9< /etc/passwd; echo $? > \"$0/status\""
 const IDENTITY = ["app_name", "firecracker_version", "vmm_version"]
 
 proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
@@ -74,6 +75,22 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
 
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}) -> Result[Session, Error] {
+  let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?]
+  if allowance.network {
+    let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
+    return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", dir.display(), @[path.display() for path in far], @sandbox])
+  }
+  launch(dir, ["/bin/sh", "-c", ENDING, dir.display(), @sandbox])
+}
+
+## Starts a monitor as open does, but without setting no_new_privs for it.
+export proc bare(subject: Subject, dir: Path, words: List[Str]) -> Result[Session, Error] {
+  let binds = [@subject.binds, "/bin", "/bin", "/lib", "/lib", "/usr/lib", "/usr/lib", "/sbin", "/sbin", "/usr/bin", "/usr/bin"]
+  let sandbox = ["/usr/bin/unshare", "-cmpfn", "--keep-caps", "--kill-child", "sh", (process.script_path()?.resolve()?.parent() / "bare.sh").display(), dir.display(), @binds, "--", "/usr/bin/env", "XSH_MODULE_PATH=/subject/src", @subject.program, @words]
+  launch(dir, ["/bin/sh", "-c", ENDING, dir.display(), @sandbox])
+}
+
+proc launch(dir: Path, line: List[Str]) -> Result[Session] {
   for name in ["status", "frames"] { (dir / name).remove(missing_ok: true) }
   let descriptors = collect {
     for name in ["input", "wire"] {
@@ -82,18 +99,11 @@ export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allow
       yield unix.open_fd(dir / name, write: true)?
     }
   }
-  let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?]
-  let words = if allowance.network {
-    let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
-    ["unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", dir.display(), @[path.display() for path in far], @sandbox]
-  } else {
-    ["sh", "-c", ENDING, dir.display(), @sandbox]
-  }
   let command = process.command_argv(
-    if allowance.network { "/usr/bin/unshare" } else { "/bin/sh" }, words,
+    line[0], [line[0].split("/")[-1], @line[1..]],
     stdin: dir / "input", stdout: dir / "console", stderr: dir / "errors", new_session: true,
   )
-  Ok(Session(dir:, pid: process.spawn(command)?.pid, input: descriptors[0], wire: descriptors[1]))
+  Ok(Session(dir:, pid: process.spawn(command)?.pid, input: descriptors[0], wire: descriptors[1], api: dir / "api.sock"))
 }
 
 ## Everything the guest printed.
@@ -170,10 +180,9 @@ export proc close(session: Session) -> Result[Unit, Error] {
 }
 
 proc connect(session: Session) -> Result[Int] {
-  let socket = session.dir / "api.sock"
   let deadline = time.monotonic()? + 5000000000
   while time.monotonic()? < deadline {
-    if socket.exists()? { if let Ok(fd) = unix.connect_stream(socket, 1s) { return Ok(fd) } }
+    if session.api.exists()? { if let Ok(fd) = unix.connect_stream(session.api, 1s) { return Ok(fd) } }
     fail f"the monitor ended before it opened its API socket: {errors(session)?.trim()}" if (session.dir / "status").exists()?
     time.sleep(POLL)
   }
