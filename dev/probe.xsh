@@ -83,9 +83,13 @@ proc kvm(root: Path, oracle: Bool) {
     verify(fc, FC)
     p"config.json".write("""{"boot-source":{"kernel_image_path":"guest","boot_args":"console=ttyS0"},"machine-config":{"vcpu_count":1,"mem_size_mib":64},"drives":[]}""")
     let empty = p"/dev/null"
-    let reply = run.capture --bytes --timeout=5s env -i $fc --no-api --config-file config.json --level Error < $empty
-    fail "reference failure" unless reply.status.ok and reply.stdout == serial and reply.stderr.len() == 0
-    print f"L-X86 Firecracker nonce={nonce} guest={hash.sha256(p"guest")?.hex()}"
+    for pci in [false, true] {
+      let flags = if pci { ["--enable-pci", "--id", "xvmm-test", "--log-path", "guest.log", "--level", "Warning"] } else { ["--level", "Error"] }
+      let reply = run.capture --bytes --timeout=5s env -i $fc --no-api --config-file config.json @flags < $empty
+      fail f"reference failure pci={pci}" unless reply.status.ok and reply.stdout == serial and reply.stderr.len() == 0
+      fail "missing reference log" if pci and !p"guest.log".is_file()?
+      print f"L-X86 Firecracker pci={pci} nonce={nonce} guest={hash.sha256(p"guest")?.hex()}"
+    }
   }
 }
 
