@@ -4,11 +4,23 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Active XV0 on main. Last tested implementation 297a556. Run `mkdir -p .work/tmp`, `export TMPDIR="$PWD/.work/tmp"` then `bootstrap/buildlib-tasks dev/tasks.xsh run check`. Shared score controls and plan validation pass. `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` deliberately returns 1. No dispatch, XV1 or optimization. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
+Active XV0 on main. `mkdir -p .work/tmp`, `export TMPDIR="$PWD/.work/tmp"`, then `bootstrap/buildlib-tasks dev/tasks.xsh run check` runs the controller checks. `run preflight` deliberately returns 1. No dispatch, XV1 credit or optimization. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
 
-Coordinator only. XV0.1 bootstrap and offline controller checks passed. XV0.2 and XV0.3 are partial. On Threadripper run `XSH_MODULE_PATH="$PWD/src/host" /absolute/path/to/xsh tests/host/kvm-query.xsh -- live`. The fleet pin rejects 0xae00. XSH branch [feat/xvmm-kvm](https://github.com/laputa-systems/xsh/commit/715391701a1531523824ca8063c5e1e5132d458c) returned 12288 in host and verification builds. The six ioctl tests passed. Its changed-path gate is incomplete on Threadripper. Retry in a disposable Linux environment with unprivileged user namespaces and delegated cgroups. No host changes. Do not promote the branch or alter XVMM pins pending review. Next implement owned mapping, VM and vCPU operations upstream and review before changing pins. The standalone crabc probe needs no libc patch. In parallel finish XV0.3 fixture collection for the classified inventory. The scout identified ambiguous dispatch, corpus and review rules. Repeat the dry run after qualifying the real evaluator. XV0.4 is blocked. No XV1 preauthorization.
+**Product.** XSH code in `src` creates the VM, owns guest memory, enters the processors and handles every exit. No C runs on the host side. It boots the probe guest over PVH and the Linux protocol, Linux 6.1 and Asterinas. Block, net, vsock, PCI, the HTTP API, snapshots and confinement have typed interfaces and refuse with `Unsupported`. This needs the runtime operations on XSH branch [feat/xvmm-kvm](https://github.com/laputa-systems/xsh/tree/feat/xvmm-kvm), which the pinned release lacks, so the pinned checks do not load `src`. An independent review of its KVM operations found ten defects and then four more; all are fixed there and it reports no blocker. Do not promote the branch or alter XVMM pins before the owner's merge decision. The branch build is not linked with crabc, so `ABI/crabc-runtime` stays blocked.
 
-The first ratchet target is `L-X86:ABI/run` on Threadripper. Require the product runtime to run the nonce page itself and demonstrate correct serial, reset and cleanup against the unchanged oracle. Reject the truncated guest and a lost accepted ID even with another gain. Current checks exercise synthetic shared transactions and the guest probes separately. Exit 1 means stop. Only the coordinator may replace the preflight stop after independently proving the XV0 acceptance below. Exit 0 must require all evidence, then stop for the owner.
+**Evaluator.** On an x86 KVM host with bubblewrap and gcc, with `XSH` naming a release build of that branch and `XSH_MODULE_PATH=conformance/lib:conformance`:
+
+```sh
+$XSH conformance/fixtures.xsh -- .work/tmp/files
+$XSH conformance/play.xsh -- /path/to/firecracker-v1.19.0 .work/tmp/files ABI/run BOOT-X86/linux
+$XSH conformance/play.xsh -- . .work/tmp/files ABI/run BOOT-X86/linux
+```
+
+Both monitors run in the same sandbox and the transcripts must be equal. 35 `L-X86` cases exist: 11 ABI, 8 IRQ and 16 BOOT-X86. On 2026-12-27 on Threadripper the product matched Firecracker in 27. It differs in `ABI/cancel`, `IRQ/ack`, `IRQ/pause-wakeup` and `BOOT-X86/{asterinas,smp2,smp4,serial,shutdown}`. Linux starts one processor because XVMM supplies no ACPI tables. No ID is credited until the frozen verifier grades it through the controller.
+
+**Next, in order.** The remaining x86 case families. Frozen expected transcripts, `verify.xsh` and an authenticated `review.xsh`. The first ratchet `L-X86:ABI/run`, which must reject the truncated guest and a lost accepted ID even with another gain. A scout dry run against the real evaluator. Do not refine the shared controller unless one of these fails because of it. Only the coordinator may replace the preflight stop after independently proving the XV0 acceptance below. Exit 0 must require all evidence, then stop for the owner.
+
+**Proposed checkpoint, not approved.** Open XV1 for `L-X86` and `U` once the first ratchet passes, one unit at a time: a unit opens when all of its x86 and host-independent IDs are frozen, without waiting for the other units. `L-ARM` and `M-ARM` keep every ID in the correctness total and stay blocked. No milestone closes and no performance work starts while they are open.
 
 ## Charter
 

@@ -1,6 +1,6 @@
 # XVMM architecture
 
-Binding design choices are in [roadmap](roadmap.md); this is their interface and reference map. Only test witnesses exist at the host boundary. No performance claim or security certification follows from this design.
+Binding design choices are in [roadmap](roadmap.md); this is their interface and reference map. The x86 KVM boundary runs guests from XSH; the arm64 and HVF boundaries have test witnesses only. No performance claim or security certification follows from this design.
 
 ## System boundary
 
