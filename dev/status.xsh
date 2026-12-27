@@ -19,8 +19,8 @@ for row in inventory.lines()? {
   let fields = row.split("\t")
   exit 1 unless fields.len() == 3 and fields[0] not in seen and !fields[2].is_empty()
   let disposition = fields[1]
-  exit 1 unless disposition in ["review", "replay", "exclude", "defer"]
-  if disposition == "replay" {
+  exit 1 unless disposition in ["review", "adapt", "refuse", "replay", "exclude", "defer"]
+  if disposition in ["replay", "adapt", "refuse"] {
     for id in fields[2].split(",") { exit 1 unless id in ids }
   }
   seen[fields[0]] = true
