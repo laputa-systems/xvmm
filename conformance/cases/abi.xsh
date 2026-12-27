@@ -19,7 +19,6 @@ proc cleanup(kit: guest.Kit) -> Result[Str] {
   let mine = ["console", "errors", "input", "status", "kernel", "machine.json"]
   var lines: List[Str] = []
   for round in range(3) {
-    for name in ["status", "input"] { let _ = (kit.dir / name).remove() }
     lines += [f"round {round}", guest.finish(guest.start(kit, guest.Machine(vcpus: 2))?)?]
     lines += [f"left {entry.name}" for entry in fs.children(kit.dir)? if entry.name not in mine]
   }
@@ -30,13 +29,12 @@ proc bad_layout(kit: guest.Kit) -> Result[Str] {
   guest.prepare(kit, [probe.say("ran")])
   let whole = (kit.dir / "kernel").read_bytes()?
   let images = [
-    {name: "empty", image: b""}, {name: "garbage", image: guest.nonce(65536)?}, {name: "header", image: whole[..40]},
+    {name: "control", image: whole}, {name: "empty", image: b""}, {name: "garbage", image: guest.nonce(65536)?}, {name: "header", image: whole[..40]},
     {name: "half header table", image: whole[..70]}, {name: "half segment", image: whole[..100000]},
     {name: "wrong order", image: bytes.concat([whole[..5], b"\x02", whole[6..]])},
   ]
   let lines = collect {
     for {name, image} in images {
-      for left in ["status", "input"] { let _ = (kit.dir / left).remove() }
       (kit.dir / "kernel").write(image)
       yield f"{name}: {guest.refusal(guest.start(kit, guest.Machine())?)?}"
     }

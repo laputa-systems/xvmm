@@ -55,6 +55,11 @@ export pure wait_change(address: Int, value: Int, width = 2, ms = 2000) -> Op {
   Op(code: 36, width:, a: address, b: value, c: ms)
 }
 
+## Waits until two places hold the same value; reports only a timeout.
+export pure wait_same(first: Int, second: Int, width = 2, ms = 2000) -> Op {
+  Op(code: 38, width:, a: first, b: second, c: ms)
+}
+
 ## Routes an I/O interrupt to a vector; level selects level triggering.
 export pure route(gsi: Int, vector = VECTOR, level = false) -> Op {
   Op(code: 10, a: gsi, b: vector, c: if level { 32768 } else { 0 })
@@ -71,6 +76,9 @@ export pure irq_clear(vector = VECTOR) -> Op { Op(code: 35, a: vector) }
 
 ## Reports the four registers of a CPUID leaf.
 export pure cpuid(leaf: Int, sub = 0) -> Op { Op(code: 13, a: leaf, b: sub) }
+
+## Reports the masked bits of one register, counted from EAX, of a CPUID leaf.
+export pure cpuid_bits(leaf: Int, register: Int, mask: Int) -> Op { Op(code: 39, width: register, a: leaf, c: mask) }
 
 ## Reports a model-specific register.
 export pure rdmsr(index: Int) -> Op { Op(code: 14, a: index) }

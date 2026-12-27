@@ -5,6 +5,9 @@ use contracts.errors
 ## The default API socket.
 export const SOCKET = p"/run/firecracker.socket"
 
+const LEVELS = ["off", "error", "warning", "info", "debug", "trace"]
+const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level"]
+
 ## What the operator asked for.
 export type Options = {
   socket: Path? = SOCKET,
@@ -28,13 +31,18 @@ export pure parse(words: List[Str]) -> Result[Options, Error] {
     } else if word == "--enable-pci" {
       options = {...options, pci: true}
     } else {
-      return Err(errors.VmmError.Invalid(f"argument {word} needs a value")) if word in ["--api-sock", "--id", "--config-file"] and at >= words.len()
+      return Err(errors.VmmError.Invalid(f"argument {word} needs a value")) if word in VALUED and at >= words.len()
       let value = if at < words.len() { words[at] } else { "" }
       at += 1
       match word {
         "--api-sock" => { options = {...options, socket: fp"{value}"} }
         "--id" => { options = {...options, id: value} }
         "--config-file" => { options = {...options, configuration: fp"{value}"} }
+        "--log-path" => { options = {...options, log: fp"{value}"} }
+        "--level" => {
+          return Err(errors.VmmError.Invalid(f"log level {value}")) unless value.lower() in LEVELS
+          options = {...options, level: value}
+        }
         else => { return Err(errors.VmmError.Unsupported(f"argument {word}")) }
       }
     }

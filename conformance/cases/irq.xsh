@@ -39,15 +39,10 @@ proc pause_wakeup(kit: guest.Kit) -> Result[Str] {
     probe.irq_wait(count: 3, vector: 80), probe.say("ready"), probe.irq_wait(ms: 20000), probe.serial_read(), probe.irq_clear(vector: 80),
     probe.irq_wait(count: 3, vector: 80), probe.say("woken"),
   ])
-  let running = session.open(kit.subject, kit.dir, ["--api-sock", "api.sock"])?
-  let machine = guest.Machine()
-  let lines = session.play(running, [
-    session.put("/boot-source", guest.boot_body(machine)?), session.start(), session.Await("ready"),
-    session.change("/vm", "{\"state\":\"Paused\"}"), session.Type("k"), session.Sleep(100),
-    session.change("/vm", "{\"state\":\"Resumed\"}"), session.Await("woken"),
-  ])?
-  let shown = guest.finish(running)?
-  Ok(f"{lines.join("\n")}\n{shown}")
+  guest.perform(guest.serve(kit)?, [
+    session.put("/boot-source", guest.boot_body(guest.Machine())?), session.start(), session.Await("ready"),
+    guest.suspend(), session.Type("k"), session.Absent("woken"), guest.proceed(), session.Await("woken"),
+  ])
 }
 
 proc cancelled(kit: guest.Kit) -> Result[Str] {

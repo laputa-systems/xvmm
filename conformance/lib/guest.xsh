@@ -32,6 +32,7 @@ export type Machine = {
 
 const PROBE_SCRIPT = 32768
 const CONSOLE_WAIT = 30000
+const VSOCK = "{\"guest_cid\":3,\"uds_path\":\"v.sock\"}"
 
 ## Writes the probe image that runs the operations.
 export proc prepare(kit: Kit, operations: List[probe.Op], protocol = Pvh, name = "kernel") -> Result[Unit, Error] {
@@ -56,27 +57,77 @@ export pure machine_body(machine: Machine) -> Str {
   f"{{\"vcpu_count\":{machine.vcpus},\"mem_size_mib\":{machine.memory},\"track_dirty_pages\":{machine.dirty}}}"
 }
 
+pure tap_body(name: Str) -> Result[Str] {
+  Ok(f"{{\"iface_id\":\"net\",\"host_dev_name\":{json.encode(name)?},\"guest_mac\":\"06:00:c0:a8:00:02\"}}")
+}
+
 ## A complete configuration file.
 export pure configuration(machine: Machine) -> Result[Str, Error] {
   let drives = [drive_body(disk)? for disk in machine.disks]
-  let tap = if let name = machine.tap {
-    f",\"network-interfaces\":[{{\"iface_id\":\"net\",\"host_dev_name\":{json.encode(name)?},\"guest_mac\":\"06:00:c0:a8:00:02\"}}]"
-  } else { "" }
-  let vsock = if machine.vsock { ",\"vsock\":{\"guest_cid\":3,\"uds_path\":\"v.sock\"}" } else { "" }
+  let tap = if let name = machine.tap { f",\"network-interfaces\":[{tap_body(name)?}]" } else { "" }
+  let vsock = if machine.vsock { f",\"vsock\":{VSOCK}" } else { "" }
   Ok(f"{{\"boot-source\":{boot_body(machine)?},\"machine-config\":{machine_body(machine)},\"drives\":[{drives.join(",")}]{tap}{vsock}}}")
 }
 
 ## Starts a machine from a configuration file, without an API.
-export proc start(kit: Kit, machine: Machine, allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
-  (kit.dir / "machine.json").write(configuration(machine)?)
+export proc start(kit: Kit, machine: Machine, words: List[Str] = [], allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
   let bus = if machine.pci { ["--enable-pci"] } else { [] }
-  session.open(kit.subject, kit.dir, ["--no-api", "--config-file", "machine.json", @bus], allowance:)
+  from_file(kit, configuration(machine)?, words: [@bus, @words], allowance:)
 }
 
-## The probe's report: from its first line on, without the monitor's own log.
+## Starts a machine from the text of a configuration file.
+export proc from_file(kit: Kit, text: Str, words: List[Str] = [], allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
+  (kit.dir / "machine.json").write(text)
+  session.open(kit.subject, kit.dir, ["--no-api", "--config-file", "machine.json", @words], allowance:)
+}
+
+## Starts a monitor that is configured through its API.
+export proc serve(kit: Kit, words: List[Str] = [], allowance: session.Allowance = {kvm: true, network: false}) -> Result[session.Session, Error] {
+  for name in ["api.sock", "v.sock"] { (kit.dir / name).remove(missing_ok: true) }
+  session.open(kit.subject, kit.dir, ["--api-sock", "api.sock", @words], allowance:)
+}
+
+## The requests that describe a machine.
+export pure configure(machine: Machine) -> Result[List[session.Step], Error] {
+  var steps = [session.put("/machine-config", machine_body(machine)), session.put("/boot-source", boot_body(machine)?)]
+  for disk in machine.disks { steps += [session.put(f"/drives/{disk.id}", drive_body(disk)?)] }
+  if let name = machine.tap { steps += [session.put("/network-interfaces/net", tap_body(name)?)] }
+  if machine.vsock { steps += [session.put("/vsock", VSOCK)] }
+  Ok(steps)
+}
+
+## Performs steps and adds what the guest reported and how the monitor ended.
+export proc perform(running: session.Session, steps: List[session.Step], ms = CONSOLE_WAIT) -> Result[Str, Error] {
+  match session.play(running, steps) {
+    Ok(lines) => Ok([@lines, finish(running, ms:)?].join("\n"))
+    Err(problem) => {
+      session.close(running)
+      Err(problem)
+    }
+  }
+}
+
+## The request that takes a full or partial snapshot.
+export pure snapshot(kind = "Full", state = "state", memory = "memory") -> session.Step {
+  session.put("/snapshot/create", f"{{\"snapshot_type\":\"{kind}\",\"snapshot_path\":\"{state}\",\"mem_file_path\":\"{memory}\"}}")
+}
+
+## The request that loads a snapshot; more holds further fields.
+export pure restore(state = "state", memory = "memory", more = "") -> session.Step {
+  session.put("/snapshot/load", f"{{\"snapshot_path\":\"{state}\",\"mem_backend\":{{\"backend_type\":\"File\",\"backend_path\":\"{memory}\"}}{more}}}")
+}
+
+## The request that pauses the machine.
+export pure suspend() -> session.Step { session.change("/vm", "{\"state\":\"Paused\"}") }
+
+## The request that lets a paused machine go on.
+export pure proceed() -> session.Step { session.change("/vm", "{\"state\":\"Resumed\"}") }
+
+## The probe's report without the monitor's own log: from its first line on, or
+## everything when the guest was started by another monitor.
 export pure report(console: Str) -> Str {
   var lines: List[Str] = []
-  var started = false
+  var started = "probe\n" not in console.replace("\r", with: "")
   for line in console.replace("\r", with: "").split("\n") {
     if line == "probe" { started = true }
     if started and line != "" and "[anonymous-instance:" not in line { lines += [line] }

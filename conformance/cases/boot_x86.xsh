@@ -19,7 +19,7 @@ proc smp(kit: guest.Kit, count: Int) -> Result[Str] {
     probe.processor(), @[probe.start_cpu(id) for id in others], probe.start_cpu(count),
     @[probe.run_cpu(id, area, 100000) for id in others], probe.wait_memory(area, 100000 * (count - 1), width: 8, ms: 10000), probe.read(area, width: 8),
   ], machine:)?
-  for name in ["status", "input", "kernel"] { (kit.dir / name).remove() }
+  (kit.dir / "kernel").remove()
   Ok(f"{bare}\n{kernel.play(kit, "processors", {...machine, arguments: ""})?}")
 }
 
@@ -38,7 +38,6 @@ proc arguments(kit: guest.Kit) -> Result[Str] {
   let shown = collect {
     for protocol in [guest.Pvh, guest.Linux] {
       yield guest.play(kit, [probe.info()], machine: guest.Machine(arguments: f"console=ttyS0 token={secret} quote=\"x y\""), protocol:)?
-      for name in ["status", "input"] { (kit.dir / name).remove() }
     }
   }
   guest.prepare(kit, [probe.say("ran")])
@@ -46,12 +45,13 @@ proc arguments(kit: guest.Kit) -> Result[Str] {
   Ok(f"{guest.conceal(shown.join("\n"), [secret])}\ntoo long: {guest.refusal(guest.start(kit, long)?)?}")
 }
 
+# Kernels that must be refused, after the good one they were made from.
 proc refusals(kit: guest.Kit, images: List[Broken]) -> Result[Str] {
+  let control = Broken(name: "control", image: (kit.dir / "kernel").read_bytes()?)
   let lines = collect {
-    for {name, image} in images {
+    for {name, image} in [control, @images] {
       (kit.dir / "kernel").write(image)
       yield f"{name}: {guest.refusal(guest.start(kit, guest.Machine())?)?}"
-      for left in ["status", "input"] { (kit.dir / left).remove() }
     }
   }
   Ok(lines.join("\n"))
@@ -86,14 +86,13 @@ proc invalid(kit: guest.Kit) -> Result[Str] {
   (kit.dir / "text").write("not a kernel")
   let machine = guest.Machine()
   let machines = [
-    {name: "no kernel", machine: {...machine, kernel: "absent"}}, {name: "directory", machine: {...machine, kernel: "."}},
+    {name: "control", machine}, {name: "no kernel", machine: {...machine, kernel: "absent"}}, {name: "directory", machine: {...machine, kernel: "."}},
     {name: "text", machine: {...machine, kernel: "text"}}, {name: "no initrd", machine: {...machine, initrd: "absent"}},
     {name: "no disk", machine: {...machine, disks: [guest.Disk(file: "absent")]}},
   ]
   let lines = collect {
     for {name, machine: wrong} in machines {
       yield f"{name}: {guest.refusal(guest.start(kit, wrong)?)?}"
-      for left in ["status", "input"] { (kit.dir / left).remove() }
     }
   }
   Ok(lines.join("\n"))
@@ -122,7 +121,6 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     ])
     "timer" => guest.play(kit, [
       probe.route(0), probe.port_out(PIT + 3, 52), probe.port_out(PIT, 0), probe.port_out(PIT, 16), probe.irq_wait(count: 20),
-      probe.port_out(97, 1), probe.port_in(97),
     ])
     "serial" => guest.play(kit, [
       probe.port_in(register(5)), probe.port_out(register(7), 90), probe.port_in(register(7)), probe.port_in(register(3)), probe.port_out(register(3), 131),

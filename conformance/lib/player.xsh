@@ -17,7 +17,7 @@ export pure candidate(runtime: Path, tree: Path) -> session.Subject {
 
 ## The reference monitor.
 export pure firecracker(binary: Path) -> session.Subject {
-  session.Subject(name: "firecracker", program: ["/runtime", "--level", "Error"], binds: [binary.display(), "/runtime"])
+  session.Subject(name: "firecracker", program: ["/runtime"], binds: [binary.display(), "/runtime"])
 }
 
 ## Plays the cases, several at once, and keeps the order.

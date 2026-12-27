@@ -23,7 +23,9 @@ export type Request = {method: Str, path: Str, body: Str?}
 export enum Step {
   Send(Request),
   Raw(List[Str]),
+  Drop(List[Str]),
   Await(Str),
+  Absent(Str),
   Type(Str),
   Sleep(Int),
   Finish(Int),
@@ -43,6 +45,7 @@ export pure get(path: Str) -> Step { Send(Request(method: "GET", path:, body: nu
 export pure start() -> Step { put("/actions", "{\"action_type\":\"InstanceStart\"}") }
 
 const POLL = 5ms
+const IDENTITY = ["app_name", "firecracker_version", "vmm_version"]
 
 proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
   let binds = collect {
@@ -55,13 +58,15 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
     @(if allowance.kvm { ["--dev-bind", "/dev/kvm", "/dev/kvm"] } else { [] }),
     @(if allowance.network { ["--dev-bind", "/dev/net/tun", "/dev/net/tun"] } else { [] }),
     @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", "/subject/src", "--",
-    @subject.program, @words,
+    @subject.program, @(if "--level" in words { [] } else { ["--level", "Error"] }), @words,
   ])
 }
 
-## Starts a monitor with its files in dir.
+## Starts a monitor with its files in dir. An earlier run in dir must have ended.
+## Only errors are logged unless the words name another level.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}) -> Result[Session, Error] {
   let fifo = dir / "input"
+  for left in [dir / "status", fifo] { left.remove(missing_ok: true) }
   fs.mkfifo(fifo, 0o600)
   let input = unix.open_fd(fifo, write: true)?
   let command = process.command_argv(
@@ -166,12 +171,24 @@ pure shape(value: Any) -> Str {
 }
 
 # A fault carries prose; only its presence is part of the contract.
+# The versions and the program name are the identity of a monitor, not a result.
+pure canonical(value: Any) -> Result[Str] {
+  match value.require(Map[Any]) {
+    Ok(fields) => {
+      let keys = fields.keys() |> sort |> collect
+      let parts = [f"{key}={if key in IDENTITY { "<identity>" } else { json.encode(fields.get(key)?)? }}" for key in keys]
+      Ok(f"{{{parts.join(" ")}}}")
+    }
+    Err(_) => json.encode(value)
+  }
+}
+
 proc describe(reply: Reply?) -> Result[Str] {
   guard let answer = reply else { return Ok("closed") }
   let body = answer.body.trim()
   if body == "" { return Ok(f"{answer.status}") }
   if answer.status >= 400 { return Ok(f"{answer.status} {shape(json.decode(body) ?? {})}") }
-  Ok(f"{answer.status} {json.encode(json.decode(body)?)?}")
+  Ok(f"{answer.status} {canonical(json.decode(body)?)?}")
 }
 
 ## Sends bytes to the API in pieces and describes the answer.
@@ -199,6 +216,16 @@ proc perform(session: Session, step: Step) -> Result[Str?] {
   match step {
     Send(request) => Ok(f"{request.method} {request.path}: {exchange(session, [encode(request)])?}")
     Raw(pieces) => Ok(f"raw: {exchange(session, pieces)?}")
+    Drop(pieces) => {
+      let fd = connect(session)?
+      defer unix.close_fd(fd)?
+      for piece in pieces { unix.write_all_fd(fd, bytes.from_text(piece)) }
+      Ok("dropped a connection")
+    }
+    Absent(text) => {
+      time.sleep(150ms)
+      Ok(f"{text}: {if text in console(session)? { "printed" } else { "not printed" }}")
+    }
     Await(text) => Ok(f"await {text}: {if printed(session, text)? { "ok" } else { "missing" }}")
     Type(text) => {
       unix.write_all_fd(session.input, bytes.from_text(text))

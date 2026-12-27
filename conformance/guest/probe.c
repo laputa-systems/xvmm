@@ -28,7 +28,7 @@ volatile struct script script = { .magic = "XVMM-PROBE-0001" };
 enum {
     PRINT = 1, READ, WRITE, IN, OUT, DUMP, COPY, FILL, WAIT_MEMORY, ROUTE, IRQ_COUNT, IRQ_WAIT, CPUID, RDMSR, WRMSR,
     SLEEP, RESET, TRIPLE, HALT, SERIAL_READ, SUM, CHECK_ZERO, TIMER, START_CPU, RUN_CPU, INFO, REPEAT, TSC, ORDER,
-    MATCH, ADD, IDENTITY, PATTERN, CHECK_PATTERN, IRQ_CLEAR, WAIT_CHANGE, BASE,
+    MATCH, ADD, IDENTITY, PATTERN, CHECK_PATTERN, IRQ_CLEAR, WAIT_CHANGE, BASE, WAIT_SAME, CPUID_BITS,
 };
 
 extern u8 stubs[], trampoline[], trampoline_end[];
@@ -155,7 +155,7 @@ static int start_cpu(u32 id) {
     for (u64 end = deadline(2); tsc() < end;) __asm__ volatile("pause");
     *(volatile u32 *)(LAPIC + 0x310) = id << 24;
     *(volatile u32 *)(LAPIC + 0x300) = 0x4608;
-    for (u64 end = deadline(2000); tsc() < end && !work[id].ready;) __asm__ volatile("pause");
+    for (u64 end = deadline(1000); tsc() < end && !work[id].ready;) __asm__ volatile("pause");
     return work[id].ready;
 }
 
@@ -237,6 +237,12 @@ static int run(volatile struct operation *o, u64 *next) {
         report(tag, load(a, width) != b ? "ok" : "timeout");
         break;
     }
+    case WAIT_SAME: {
+        u64 end = deadline(c);
+        while (load(a, width) != load(b, width) && tsc() < end) halt_until(end);
+        if (load(a, width) != load(b, width)) report(tag, "timeout");
+        break;
+    }
     case ROUTE:
         *(volatile u32 *)IOAPIC = 0x11 + 2 * a; *(volatile u32 *)(IOAPIC + 16) = 0;
         *(volatile u32 *)IOAPIC = 0x10 + 2 * a; *(volatile u32 *)(IOAPIC + 16) = (u32)(b | c);
@@ -253,6 +259,12 @@ static int run(volatile struct operation *o, u64 *next) {
         u32 eax = a, ebx, ecx = b, edx;
         __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
         label(tag); hex(eax, 8); put(' '); hex(ebx, 8); put(' '); hex(ecx, 8); put(' '); hex(edx, 8); put('\n');
+        break;
+    }
+    case CPUID_BITS: {
+        u32 r[4] = { a, 0, 0, 0 };
+        __asm__ volatile("cpuid" : "+a"(r[0]), "=b"(r[1]), "+c"(r[2]), "=d"(r[3]));
+        value(tag, r[width & 3] & c);
         break;
     }
     case RDMSR: value(tag, rdmsr(a)); break;

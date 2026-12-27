@@ -68,8 +68,21 @@ export pure start(device: Int, queues = 1, first = 0, features = 0, size = SIZE)
 ## Writes one descriptor.
 export pure descriptor(queue: Int, slot: Int, address: Int, length: Int, flags = 0, next = 0) -> Result[probe.Op, Error] {
   Ok(probe.copy(table(queue) + 16 * slot, bytes.concat([
-    bytes.pack_le(address, 8)?, bytes.pack_le(length, 4)?, bytes.pack_le(flags, 2)?, bytes.pack_le(next, 2)?,
+    bytes.pack_signed(address, 8, "little")?, bytes.pack_le(length, 4)?, bytes.pack_le(flags, 2)?, bytes.pack_le(next, 2)?,
   ])))
+}
+
+## One buffer of a chain.
+export type Buffer = {address: Int, length: Int, writable: Bool = false}
+
+## Writes a chain of buffers into consecutive descriptors from slot on.
+export pure chain(queue: Int, slot: Int, buffers: List[Buffer]) -> Result[List[probe.Op], Error] {
+  let last = buffers.len() - 1
+  Ok([descriptor(
+    queue, slot + index, buffers[index].address, buffers[index].length,
+    flags: (if buffers[index].writable { DEVICE_WRITES } else { 0 }) + (if index < last { NEXT } else { 0 }),
+    next: if index < last { slot + index + 1 } else { 0 },
+  )? for index in range(buffers.len())])
 }
 
 ## Publishes the chain that starts at head as the count-th request; count starts at 1.
