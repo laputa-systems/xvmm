@@ -29,16 +29,18 @@ proc hvf(root: Path) {
   let sdk = run.text /usr/bin/xcrun --show-sdk-version
   fail "unqualified SDK" unless sdk.trim() == "27.2"
   run --timeout=30s /usr/bin/clang -Wall -Wextra -Werror -framework Hypervisor $source -o hvf
-  run /usr/bin/codesign -s - --entitlements $entitlement hvf
-  run /usr/bin/codesign --verify --strict hvf
   let instructions = bytes.from_ints([64, 0, 0, 88, 2, 0, 0, 212])?
   let challenge = random.secure_bytes(8)?
   let reversed = bytes.concat([challenge[7 - i..8 - i] for i in range(8)])
   let page = p"page"
   page.write(bytes.concat([instructions, challenge, bytes.zero(16368)?]))
+  let denied = run.capture --text --timeout=10s /usr/bin/env -i ./hvf < $page
+  fail "expected HV_DENIED without entitlement" unless denied.status.exited_with(77) and denied.stdout == ""
+  run /usr/bin/codesign -s - --entitlements $entitlement hvf
+  run /usr/bin/codesign --verify --strict hvf
   let receipt = run.capture --text --timeout=10s /usr/bin/env -i ./hvf < $page
   fail f"HVF run failed {receipt.stderr}" unless receipt.status.ok and receipt.stdout == f"22 {reversed.hex()}\n"
-  print f"M-ARM HVF HVC x0={reversed.hex()} page={hash.sha256(page)?.hex()} binary={hash.sha256(p"hvf")?.hex()}"
+  print f"M-ARM HVF denied-then-signed HVC x0={reversed.hex()} page={hash.sha256(page)?.hex()} binary={hash.sha256(p"hvf")?.hex()}"
 }
 
 proc kvm(root: Path, oracle: Bool) {
@@ -76,7 +78,7 @@ proc kvm(root: Path, oracle: Bool) {
   let serial = bytes.from_text(f"{nonce}\n")
   fail f"KVM run failed {receipt.stderr}" unless receipt.status.ok and receipt.stderr == ""
   witness.check_io(nonce, receipt.stdout)
-  print f"L-X86 KVM nonce={nonce} guest={hash.sha256(p"guest")?.hex()} binary={binary}"
+  print f"L-X86 KVM immediate-exit-then-run nonce={nonce} guest={hash.sha256(p"guest")?.hex()} binary={binary}"
   if oracle {
     unpack(pins["firecracker"], cache, p"reference")
     let fc = p"reference/release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64"

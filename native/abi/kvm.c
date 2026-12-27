@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/kvm.h>
 #include <stdint.h>
@@ -25,6 +26,7 @@ int main(void) {
     CHECK((kvm = open("/dev/kvm", O_RDWR | O_CLOEXEC)) >= 0);
     CHECK(ioctl(kvm, KVM_GET_API_VERSION, 0) == KVM_API_VERSION);
     CHECK(ioctl(kvm, KVM_CHECK_EXTENSION, KVM_CAP_USER_MEMORY) > 0);
+    CHECK(ioctl(kvm, KVM_CHECK_EXTENSION, KVM_CAP_IMMEDIATE_EXIT) > 0);
     CHECK((size = ioctl(kvm, KVM_GET_VCPU_MMAP_SIZE, 0)) >= (int)sizeof(*state));
     CHECK((vm = ioctl(kvm, KVM_CREATE_VM, 0)) >= 0);
     ram = mmap(NULL, region.memory_size, PROT_READ | PROT_WRITE,
@@ -44,6 +46,9 @@ int main(void) {
         .limit = UINT32_MAX, .type = 3, .present = 1, .db = 1, .s = 1, .g = 1};
     CHECK(ioctl(cpu, KVM_SET_SREGS, &sregs) == 0);
     CHECK(ioctl(cpu, KVM_SET_REGS, &regs) == 0);
+    state->immediate_exit = 1;
+    CHECK(ioctl(cpu, KVM_RUN, 0) == -1 && errno == EINTR);
+    state->immediate_exit = 0;
     for (int exits = 0; exits < 64; ++exits) {
         CHECK(ioctl(cpu, KVM_RUN, 0) == 0);
         if (state->exit_reason == KVM_EXIT_HLT) {

@@ -17,7 +17,12 @@ int main(void) {
     void *ram = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (ram == MAP_FAILED) return 1;
     if (read(0, ram, size) != (ssize_t)size) goto cleanup;
-    HV(hv_vm_create(NULL));
+    hv_return_t status = hv_vm_create(NULL);
+    if (status == HV_DENIED) {
+        result = 77;
+        goto cleanup;
+    }
+    HV(status);
     vm = 1;
     HV(hv_vm_map(ram, base, size, HV_MEMORY_READ | HV_MEMORY_EXEC));
     mapped = 1;
@@ -35,5 +40,5 @@ cleanup:
     if (mapped && hv_vm_unmap(base, size) != HV_SUCCESS) result = 1;
     if (vm && hv_vm_destroy() != HV_SUCCESS) result = 1;
     if (munmap(ram, size)) result = 1;
-    return result || fflush(stdout);
+    return fflush(stdout) ? 1 : result;
 }
