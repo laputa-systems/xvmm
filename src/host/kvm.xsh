@@ -118,6 +118,7 @@ export proc supported_cpuid(vm: Vm) -> Result[Bytes, Error] {
 
 ## Gives a processor its features.
 export proc set_cpuid(vcpu: Vcpu, entries: Bytes) -> Result[Unit, Error] {
+  if entries.len() % 40 != 0 { return Err(errors.VmmError.Invalid("incomplete CPUID entry")) }
   command(vcpu.fd, linux.net_constants().KVM_SET_CPUID2,
           bytes.concat([bytes.pack_le(entries.len() / 40, 4)?, bytes.zero(4)?, entries]))
 }
@@ -127,6 +128,9 @@ export type Msr = {index: Int, value: Bytes}
 
 ## Writes model-specific registers; the value is 8 bytes.
 export proc set_msrs(vcpu: Vcpu, registers: List[Msr]) -> Result[Unit, Error] {
+  for register in registers {
+    if register.value.len() != 8 { return Err(errors.VmmError.Invalid("invalid MSR width")) }
+  }
   let entries = collect {
     for register in registers {
       yield bytes.concat([bytes.pack_le(register.index, 4)?, bytes.zero(4)?, register.value])
@@ -143,6 +147,7 @@ export proc registers(vcpu: Vcpu) -> Result[Bytes, Error] {
 
 ## Writes struct kvm_regs.
 export proc set_registers(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  if value.len() != 144 { return Err(errors.VmmError.Invalid("invalid register size")) }
   command(vcpu.fd, linux.net_constants().KVM_SET_REGS, value)
 }
 
@@ -153,11 +158,13 @@ export proc special_registers(vcpu: Vcpu) -> Result[Bytes, Error] {
 
 ## Writes struct kvm_sregs.
 export proc set_special_registers(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  if value.len() != 312 { return Err(errors.VmmError.Invalid("invalid special register size")) }
   command(vcpu.fd, linux.net_constants().KVM_SET_SREGS, value)
 }
 
 ## struct kvm_fpu.
 export proc set_fpu(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  if value.len() != 416 { return Err(errors.VmmError.Invalid("invalid floating point state size")) }
   command(vcpu.fd, linux.net_constants().KVM_SET_FPU, value)
 }
 
@@ -168,6 +175,7 @@ export proc local_apic(vcpu: Vcpu) -> Result[Bytes, Error] {
 
 ## Writes the register page of the local APIC.
 export proc set_local_apic(vcpu: Vcpu, value: Bytes) -> Result[Unit, Error] {
+  if value.len() != 1024 { return Err(errors.VmmError.Invalid("invalid local APIC size")) }
   command(vcpu.fd, linux.net_constants().KVM_SET_LAPIC, value)
 }
 

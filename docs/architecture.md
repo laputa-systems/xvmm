@@ -42,6 +42,8 @@ For XSH ABI gaps, use the pinned runtime's xsht api and native probes. Generic o
 
 ### Trusted ABI probes
 
+On x86 Linux, run `tests/host/state.xsh` with the campaign XSH and an absolute XSH_MODULE_PATH pointing to `src`. It copies state between two stopped, empty VMs on one host. It checks a random register value and rejects incomplete register images. The checked Linux ioctl interface zero-fills missing input bytes for queries. XVMM requires complete register structures, 40-byte CPUID entries and 8-byte MSR values on writes. The probe assumes the fixed 4096-byte extended state supported by the current snapshot encoding. It does not establish migration compatibility or guest resume.
+
 The Linux release workflow at the pinned XSH commit explicitly sets `XSH_LIBC=crabc`. Its `dev/crabc.lock` names the same sysroot as [the probe](../sources.lock.json). The Linux target suffix alone cannot establish libc identity. The probe compiles against crabc headers with Linux UAPI headers separately checked, then links a static executable through the sealed driver. The XSH release still requires independent product provenance at qualification.
 
 The two programs in [native/abi](../native/abi) are temporary single-page test fixtures. Run only the repository's trusted input with a supervisor deadline. XSH supplies a fresh challenge. Linux returns raw port and byte pairs through halt. The reference boots the ELF containing that code and resets at the guest's reset request. HVF uses the instruction pair in [nonce-arm64.S](../tests/host/nonce-arm64.S) and returns the exception class and register value. These different exit mechanisms are checked separately. Neither probe implements a product backend.
