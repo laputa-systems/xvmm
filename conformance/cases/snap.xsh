@@ -305,14 +305,20 @@ proc crash(kit: guest.Kit) -> Result[Str] {
       if state != null and ram != null { yield @unloadable(kit, delay)? }
     }
   }
-  # Without a stop the same request publishes both.
+  # Start the uninterrupted replacement with the old pair regardless of when
+  # the last monitor stopped.
+  for name in ["state", "memory"] {
+    let target = kit.dir / f"{name}2"
+    target.remove(missing_ok: true)
+    (kit.dir / f"old{name}").copy(to: target)
+  }
   let running = guest.serve(kit)?
   let last = session.play(running, [guest.restore(), guest.snapshot(state: "state2", memory: "memory2")])
   session.close(running)
   let completion = last?
   fail f"replacement failed: {completion.join(", ")}" unless completion == ["PUT /snapshot/load: 204", "PUT /snapshot/create: 204"]
-  fail "completed replacement has unexpected memory" unless hash.sha256(kit.dir / "memory2")? == memory
-  fail "completed replacement kept stale state" if hash.sha256(kit.dir / "state2")?.hex() == old.state
+  let current = publication.Pair(state: hash.sha256(kit.dir / "state2")?.hex(), memory: hash.sha256(kit.dir / "memory2")?.hex())
+  fail "completed replacement did not publish the new pair" unless publication.replaced(current, old, memory.hex())
   Ok([@lines?, @completion, @unloadable(kit, 0)?, if torn.is_empty() { "whole or absent" } else { "torn" }, f"first snapshot unchanged {hash.sha256(kit.dir / "memory")? == memory}", capture.resume(kit)?].join("\n"))
 }
 
