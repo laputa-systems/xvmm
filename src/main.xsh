@@ -32,7 +32,7 @@ proc configuration(path: Path) -> Result[Str] {
 
 proc acquire(options: arguments.Options) -> Result[Opened] {
   let text = if let path = options.configuration { configuration(path)? } else { null }
-  let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, options.level)?
+  let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, log.threshold(options.level)?)?
   Ok(Opened(journal:, text:, api: if let path = options.socket { server.open(path, options.payload)? } else { null }))
 }
 

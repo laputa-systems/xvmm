@@ -3,6 +3,7 @@
 use api.http
 use contracts.errors
 use contracts.machine
+use lifecycle.log
 
 ## The lifecycle the API reports.
 export enum Phase { Configuring, Running, Paused }
@@ -23,7 +24,7 @@ export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pa
 export type DriveChange = {id: Str, path: Path}
 
 ## PUT /logger. Null leaves that part as it is.
-export type LogChange = {path: Path?, level: Str?, show_level: Bool? = null, show_origin: Bool? = null}
+export type LogChange = {path: Path?, level: log.Level?, show_level: Bool? = null, show_origin: Bool? = null}
 
 ## Work only the event loop can do.
 export enum Effect {

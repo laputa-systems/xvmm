@@ -12,7 +12,8 @@ export enum Severity { Failure, Notice }
 ## An open log. A null file keeps nothing.
 export type Log = {id: Str, file: FsFile? = null, level: Level, show_level: Bool = false, show_origin: Bool = false}
 
-pure threshold(name: Str) -> Result[Level, Error] {
+## Parses a CLI or API level, including the two spellings of warning.
+export pure threshold(name: Str) -> Result[Level, Error] {
   match name.lower() {
     "off" => Ok(Off)
     "error" => Ok(Errors)
@@ -27,9 +28,8 @@ pure threshold(name: Str) -> Result[Level, Error] {
 
 ## Continues with another file or level; null leaves that part as it is. What the
 ## file held is gone.
-export proc change(log: Log, path: Path?, level: Str?, show_level: Bool? = null, show_origin: Bool? = null) -> Result[Log, Error] {
-  let chosen = if let name = level { threshold(name)? } else { log.level }
-  let updated = {...log, level: chosen, show_level: show_level ?? log.show_level, show_origin: show_origin ?? log.show_origin}
+export proc change(log: Log, path: Path?, level: Level?, show_level: Bool? = null, show_origin: Bool? = null) -> Result[Log, Error] {
+  let updated = {...log, level: level ?? log.level, show_level: show_level ?? log.show_level, show_origin: show_origin ?? log.show_origin}
   guard let target = path else { return Ok(updated) }
   let file = fs.open_file(target, create: true)?
   if let Err(problem) = file.resize(0) {
