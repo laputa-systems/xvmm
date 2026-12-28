@@ -161,7 +161,17 @@ export proc after_write(board: Board, done: bus.Written) -> Result[Turn, Error] 
         if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok(same({...changed, bus: bus.failed(changed.bus, index)})) } }
       }
       match devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index)) {
-        Ok(active) => Ok(same(with_model(changed, index, active)))
+        Ok(active) => {
+          var pending = changed.pending
+          if changed.bus is bus.Pci(_) {
+            let queues = bus.queues(changed.bus, index)
+            for number in range(queues.len()) {
+              let item = space.NotifiedQueue(device: index, queue: number)
+              if queues[number].ready and item not in pending { pending += [item] }
+            }
+          }
+          Ok(same({...with_model(changed, index, active), pending}))
+        }
         Err(problem) => Ok(Turn(board: {...changed, bus: bus.failed(changed.bus, index)}, action: device.Continue, activation_error: problem))
       }
     }

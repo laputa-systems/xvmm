@@ -137,7 +137,9 @@ bootstrap/buildlib-tasks dev/lanes.xsh publish
 
 ## Reviewing a lane
 
-For a block candidate, run `tests/host/replacement.xsh` on the KVM host. A failed interrupt must retain the old backing and release the candidate. A successful switch must update both machine descriptions and retire only the old file. With net and vsock present, run `tests/host/service.xsh` to check saturated queues, wrap, merged receive recovery and a stalled writer alongside readable input. Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. These checks require the corresponding implementations and earn no IDs.
+For a block candidate, run `tests/host/replacement.xsh` on the KVM host. A failed interrupt must retain the old backing and release the candidate. A successful switch must update both machine descriptions and retire only the old file. With net and vsock present, run `tests/host/service.xsh` to check saturated queues, wrap, merged receive recovery and a stalled writer alongside readable input. Run `tests/host/vsock.xsh` for credit, shutdown and connection reuse. Run `tests/host/msi.xsh` on KVM for signed address submission. With PCI and vsock present, run `tests/host/pci.xsh` for indirect access, queue service and reset. Successful PCI activation schedules each ready queue once so work posted before DRIVER_OK needs no further kick. Reset after FAILED or NEEDS_RESET must also release device resources and queued retries.
+
+Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. Use the latest host tests from the readiness branch. These checks require the corresponding implementations and earn no IDs.
 
 All cases of a lane pass before it is reviewed, so look for what no case shows. Read this file, the `##` contracts of the changed files, their callers and what the cases of the unit already prove. For every changed function ask:
 
