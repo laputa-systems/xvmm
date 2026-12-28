@@ -49,6 +49,14 @@ export pure accepted(bus: Bus, device: Int) -> Int {
   }
 }
 
+## Whether the device may still serve host events and queued notifications.
+export pure active(bus: Bus, device: Int) -> Bool {
+  match bus {
+    Windows(windows) => transport.active(windows[device])
+    Pci(it) => space.active(it, device)
+  }
+}
+
 ## The queues of a device.
 export pure queues(bus: Bus, device: Int) -> List[ring.Queue] {
   match bus {

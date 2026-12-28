@@ -12,6 +12,7 @@ use host.kvm
 use lifecycle.bus
 use lifecycle.devices
 use memory.guest
+use virtio.pci.space
 use virtio.queue.ring
 
 const RAM_DIRECTORY = p"/dev/shm"
@@ -28,6 +29,7 @@ export type Board = {
   keyboard: keyboard.Keyboard,
   slots: List[Slot],
   bus: bus.Bus,
+  pending: List[space.NotifiedQueue] = [],
 }
 
 ## The board after one event. output is for the console.
@@ -114,9 +116,23 @@ pure with_model(board: Board, index: Int, model: devices.Model) -> Board {
   {...board, slots: [if at == index { {...board.slots[at], model} } else { board.slots[at] } for at in range(board.slots.len())]}
 }
 
+## A full batch can end before take observes an empty queue and rearms EVENT_IDX.
+## Keep one retry per queue, in arrival order across devices.
+export pure schedule(pending: List[space.NotifiedQueue], index: Int, before: List[ring.Queue], after: List[ring.Queue]) -> List[space.NotifiedQueue] {
+  var next = [item for item in pending if item.device != index or after[item.queue].ready]
+  for number in range(after.len()) {
+    let queue = after[number]
+    let consumed = (queue.next_available - before[number].next_available + 65536) % 65536
+    let item = space.NotifiedQueue(device: index, queue: number)
+    if queue.ready and queue.size > 0 and consumed >= queue.size and item not in next { next += [item] }
+  }
+  next
+}
+
 proc served(board: Board, index: Int, done: devices.Served) -> Result[Board] {
+  let pending = schedule(board.pending, index, bus.queues(board.bus, index), done.queues)
   let connected = bus.interrupt(bus.with_queues(board.bus, index, done.queues), board.vm, index, done.interrupts)?
-  Ok({...with_model(board, index, done.model), bus: connected})
+  Ok({...with_model(board, index, done.model), bus: connected, pending})
 }
 
 proc read_memory(board: Board, vcpu: kvm.Vcpu, access: kvm.MemoryAccess) -> Result[Turn] {
@@ -133,15 +149,29 @@ proc after_write(board: Board, done: bus.Written) -> Result[Board] {
       for queue in bus.queues(changed.bus, index) {
         if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok({...changed, bus: bus.failed(changed.bus, index)}) } }
       }
-      let active = devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index))
+      guard let active = devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index)) else {
+        return Ok({...changed, bus: bus.failed(changed.bus, index)})
+      }
       Ok(with_model(changed, index, active))
     }
-    bus.Reset(index) => Ok(with_model(changed, index, devices.reset(board.slots[index].model)?))
+    bus.Reset(index) => {
+      let reset = with_model(changed, index, devices.reset(board.slots[index].model)?)
+      Ok({...reset, pending: [item for item in reset.pending if item.device != index]})
+    }
     bus.Notify(notified) => {
       let index = notified.device
       served(changed, index, devices.notify(board.slots[index].model, bus.queues(changed.bus, index), board.ram, notified.queue)?)
     }
   }
+}
+
+## Consume a single retry before returning to the other event sources.
+export proc serve_pending(board: Board) -> Result[Board, Error] {
+  if board.pending.is_empty() { return Ok(board) }
+  let item = board.pending[0]
+  let next = {...board, pending: board.pending[1..]}
+  if !bus.active(board.bus, item.device) { return Ok(next) }
+  after_write(next, bus.Written(bus: board.bus, event: bus.Notify(item)))
 }
 
 proc write_memory(board: Board, access: kvm.MemoryAccess) -> Result[Turn] {

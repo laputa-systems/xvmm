@@ -78,10 +78,10 @@ export proc ready(model: Model, queues: List[ring.Queue], ram: guest.Memory, fd:
 }
 
 ## Only a successfully activated device may use the driver's feature choices.
-export pure activate(model: Model, accepted: Int) -> Model {
+export proc activate(model: Model, accepted: Int) -> Result[Model, Error] {
   match model {
-    Net(it) => Net({...it, accepted})
-    else => model
+    Net(it) => Ok(Net(nic.activate(it, accepted)?))
+    else => Ok(model)
   }
 }
 

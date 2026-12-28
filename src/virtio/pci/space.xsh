@@ -14,6 +14,9 @@ export type Function = {kind: Kind, queues: List[ring.Queue], accepted: Int = 0}
 ## The bus. Device N of the machine is function N.
 export type Space = {functions: List[Function]}
 
+## Whether the driver has started this function and it still accepts work.
+export pure active(_space: Space, _device: Int) -> Bool { false }
+
 ## What an access asks a device to do.
 export enum Event { Nothing, Activate(Int), Reset(Int), Notify(NotifiedQueue) }
 

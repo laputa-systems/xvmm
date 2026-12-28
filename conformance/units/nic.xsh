@@ -16,7 +16,7 @@ let ram = driver.memory()?
 # A file in place of the TAP interface keeps every frame the device sends.
 p"wire".write("")
 let wire = unix.open_fd(p"wire", write: true)?
-let device = nic.Nic(interface: machine.NetworkInterface(id: "net", tap: "none", mac: null), tap: wire)
+let device = nic.Nic(interface: machine.NetworkInterface(id: "net", tap: "none", mac: null), tap: wire, accepted: 0)
 let idle = ring.Queue(size: 16, ready: true, descriptors: 98304, driver: 106496, device: 114688)
 
 type Attempt = {name: Str, pieces: List[driver.Piece]}

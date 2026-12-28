@@ -39,6 +39,7 @@ pure same(monitor: Monitor) -> Turned { Turned(monitor:) }
 pure running(monitor: Monitor) -> Bool { monitor.control.phase == routes.Running }
 
 pure interests(machine: board.Board, index: Int) -> List[device.Interest] {
+  if !bus.active(machine.bus, index) { return [] }
   devices.interests(machine.slots[index].model, bus.queues(machine.bus, index))
 }
 
@@ -151,6 +152,7 @@ proc turn(monitor: Monitor, entry: Wait) -> Result[Turned] {
   if let api = monitor.server {
     for interest in server.interests(api) { if interest.fd == entry.fd { return api_ready(monitor, api, entry) } }
   }
+  if !running(monitor) { return Ok(same(monitor)) }
   guard let machine = monitor.board else { return Ok(same(monitor)) }
   board_ready(monitor, machine, entry)
 }
@@ -160,7 +162,19 @@ export proc serve_events(start: Monitor) -> Result[Int, Error] {
   var monitor = start
   defer close(monitor)?
   while true {
-    for entry in unix.poll_fds(waits(monitor)?)? {
+    var again = false
+    if running(monitor) {
+      if let machine = monitor.board {
+        if !machine.pending.is_empty() {
+          let next = board.serve_pending(machine)?
+          monitor = {...monitor, board: next}
+          again = !next.pending.is_empty()
+        }
+      }
+    }
+    let entries = waits(monitor)?
+    let ready = if again { unix.poll_fds(entries, timeout: 0ms)? } else { unix.poll_fds(entries)? }
+    for entry in ready {
       let turned = turn(monitor, entry)?
       monitor = turned.monitor
       if let status = turned.status { return Ok(status) }
