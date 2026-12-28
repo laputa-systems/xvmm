@@ -1,0 +1,60 @@
+##! What the evaluator holds fixed: the runtime, the guest files and the
+##! transcript each case must have.
+
+## The runtime that runs the evaluator and the candidate. commit is the source.
+export type Runtime = {commit: Str, sha256: Str}
+
+## Where an expectation comes from: "firecracker" when the reference printed it,
+## "contract" when it was written from docs/parity.md.
+export type Expected = {source: Str, transcript: List[Str]}
+
+## The frozen expectations and the digests of the guest files they were taken with.
+export type Frozen = {files: Map[Str], cases: Map[Expected]}
+
+type Owner = {cases: List[Str]}
+type Plan = {units: Map[Owner]}
+
+# Cases of the host that runs the evaluator have no profile in their name.
+const PROFILE = "L-X86:"
+
+## Reads the pinned runtime of an evaluator tree.
+export proc runtime(home: Path) -> Result[Runtime, Error] { json.read(home / "runtime.json")?.require_exact(Runtime) }
+
+## Reads the frozen expectations of an evaluator tree.
+export proc frozen(home: Path) -> Result[Frozen, Error] { json.read(home / "expected.json")?.require_exact(Frozen) }
+
+## All required case IDs of an evaluator tree, with their profiles.
+export proc required(home: Path) -> Result[List[Str], Error] {
+  Ok(collect { for unit in json.read(home / "plan.json")?.require(Plan)?.units { yield @unit.value.cases } })
+}
+
+## Why no case can be played for an ID yet; null when one can.
+export pure blocked(reasons: Map[Str], id: Str) -> Str? {
+  for {key, value} in reasons { if id.starts_with(key) { return value } }
+  null
+}
+
+## The name play.xsh knows a required case by.
+export pure name(id: Str) -> Str { if id.starts_with(PROFILE) { id[PROFILE.byte_len()..] } else { id } }
+
+## The directory that fixtures.xsh fills for an evaluator tree. Other guests or
+## pins get another directory.
+export proc files(home: Path) -> Result[Path, Error] {
+  let sources = [@(fs.children(home / "guest")? |> sort-by .name |> collect), {path: home / "fixtures.json"}]
+  let digests = [hash.sha256(source.path)?.hex() for source in sources]
+  Ok(fp"{env.get("HOME")?}/.cache/xvmm/files-{hash.sha256(bytes.from_text(digests.join(" "))).hex()[..16]}")
+}
+
+## The digest that identifies a transcript in a report.
+export pure digest(transcript: Str) -> Str { hash.sha256(bytes.from_text(transcript)).hex() }
+
+## Where two transcripts part, in one line.
+export pure difference(expected: Str, observed: Str) -> Str {
+  let wanted = expected.lines()
+  let got = observed.lines()
+  for index in range(wanted.len()) {
+    if index >= got.len() { return f"line {index + 1}: expected {wanted[index]}, but the transcript ends" }
+    if wanted[index] != got[index] { return f"line {index + 1}: expected {wanted[index]}, observed {got[index]}" }
+  }
+  f"line {wanted.len() + 1}: expected the end, observed {got[wanted.len()]}"
+}

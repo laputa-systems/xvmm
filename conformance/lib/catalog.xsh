@@ -9,6 +9,7 @@ use cases.irq
 use cases.modules
 use cases.network
 use cases.pci
+use cases.provenance
 use cases.ram
 use cases.sec
 use cases.snap
@@ -31,6 +32,7 @@ export proc play(id: Str, kit: guest.Kit) -> Result[Str, Error] {
     "IRQ" => irq.play(name, kit)
     "NET" => network.play(name, kit)
     "PCI" => pci.play(name, kit)
+    "PROVENANCE" => provenance.play(name, kit)
     "RAM" => ram.play(name, kit)
     "SEC" => sec.play(name, kit)
     "SNAP" => snap.play(name, kit)
