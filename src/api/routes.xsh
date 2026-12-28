@@ -44,7 +44,8 @@ export type Handled = {control: Control, decision: Decision}
 export type Completed = {control: Control, response: http.Response, ends: Bool = false}
 
 ## Decides one request. A kernel, initial disk or drive file that cannot be
-## opened is refused here, before the machine starts.
+## opened is refused here, before the machine starts. An interface is only
+## described; its TAP is opened with the start.
 export proc handle(_control: Control, _request: http.Request) -> Result[Handled, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }

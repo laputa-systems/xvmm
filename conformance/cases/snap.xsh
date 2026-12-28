@@ -268,7 +268,8 @@ proc memory_file(kit: guest.Kit, name: Str) -> Result[Str] {
 }
 
 # Ends the monitor while it writes a second snapshot of the same paused machine.
-# Each file must then be absent or whole, and the state must not come first.
+# Each file must then be absent or whole, and the state must not come first. Every
+# other attempt replaces a pair, of which nothing may be missing at any time.
 proc crash(kit: guest.Kit) -> Result[Str] {
   let taken = capture.begin(kit, [probe.pattern(MARKS[2], 1048576, 1), @capture.point(), probe.check_pattern(MARKS[2], 1048576, 1)])?
   let lines = session.play(taken, [guest.suspend(), guest.snapshot()])
@@ -280,7 +281,11 @@ proc crash(kit: guest.Kit) -> Result[Str] {
       let running = guest.serve(kit)?
       let _ = session.play(running, [guest.restore()])?
       let monitor = session.monitor(running)?
-      for name in ["state2", "memory2"] { (kit.dir / name).remove(missing_ok: true) }
+      let replaces = attempt % 2 == 1
+      for name in ["state", "memory"] {
+        (kit.dir / f"{name}2").remove(missing_ok: true)
+        if replaces { (kit.dir / name).copy(to: kit.dir / f"{name}2") }
+      }
       let request = session.ask(running, guest.snapshot(state: "state2", memory: "memory2"))?
       time.sleep(time.millis(delay))
       process.kill(monitor, "KILL")
@@ -288,6 +293,7 @@ proc crash(kit: guest.Kit) -> Result[Str] {
       unix.close_fd(request)
       session.close(running)
       let published = [(kit.dir / name).exists()? for name in ["state2", "memory2"]]
+      if replaces and ! (published[0] and published[1]) { yield f"{delay}: the earlier pair is gone" }
       if published[0] and ! published[1] { yield f"{delay}: a state without memory" }
       if published[1] and hash.sha256(kit.dir / "memory2")? != memory { yield f"{delay}: partial memory" }
       if published[0] and published[1] { yield @unloadable(kit, delay)? }

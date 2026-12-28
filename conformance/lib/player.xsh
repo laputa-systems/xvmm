@@ -31,7 +31,8 @@ export proc play(subject: session.Subject, files: Path, ids: List[Str], jobs = 8
   defer {
     run rm -rf $root
   }
-  let settled = range(ids.len()) |> par-map(jobs:, settle: true) { |index| one(subject, files, deadline, ids[index], root / f"{index}")? } |> collect
+  # No name begins another: a case looks for its directory among the processes.
+  let settled = range(ids.len()) |> par-map(jobs:, settle: true) { |index| one(subject, files, deadline, ids[index], root / f"{10000 + index}")? } |> collect
   Ok([match settled[index] {
     Ok(played) => played
     Err(problem) => Played(id: ids[index], transcript: "", failure: problem.message, errors: "", ms: 0)
