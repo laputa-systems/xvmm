@@ -6,7 +6,7 @@ use contracts.errors
 ## The default API socket.
 export const SOCKET = p"/run/firecracker.socket"
 
-const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level"]
+const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level", "--http-api-max-payload-size"]
 
 ## What the operator asked for. payload is the largest request body, which
 ## --http-api-max-payload-size sets. message is text to print instead of starting.
@@ -29,6 +29,12 @@ export pure parse(words: List[Str]) -> Result[Options, Error] {
   while at < words.len() {
     let word = words[at]
     at += 1
+    if word == "--version" {
+      return Ok({...options, message: "Firecracker v1.19.0"})
+    }
+    if word == "--help" {
+      return Ok({...options, message: "Usage: firecracker [OPTIONS]"})
+    }
     if word == "--no-api" {
       options = {...options, socket: null}
     } else if word == "--enable-pci" {
@@ -43,6 +49,11 @@ export pure parse(words: List[Str]) -> Result[Options, Error] {
         "--config-file" => { options = {...options, configuration: fp"{value}"} }
         "--log-path" => { options = {...options, log: fp"{value}"} }
         "--level" => { options = {...options, level: value} }
+        "--http-api-max-payload-size" => {
+          let size = value.parse_int()?
+          return Err(errors.VmmError.Invalid("the payload size is invalid")) if size < 0
+          options = {...options, payload: size}
+        }
         else => { return Err(errors.VmmError.Unsupported(f"argument {word}")) }
       }
     }
