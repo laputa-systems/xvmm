@@ -146,7 +146,7 @@ export proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, 
       let replaced = board.replace_drive(machine, change.id, change.path, monitor.log)?
       let updated = {...monitor, board: replaced.board, control: {...monitor.control, machine: replaced.board.machine}}
       if let Err(problem) = devices.close(replaced.previous) {
-        log.cleanup(updated.log, "closing retired backing", problem)
+        log.cleanup(updated.log, "closing retired backing", problem, "lifecycle/events.xsh")
       }
       Ok(updated)
     }

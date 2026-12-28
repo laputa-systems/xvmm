@@ -42,7 +42,7 @@ export proc change(log: Log, path: Path?, level: Str?, show_level: Bool? = null,
 
 ## Writes a message if the level admits it. A file that takes no more loses the
 ## message and does not stop the machine.
-export proc record(log: Log, severity: Severity, message: Str) {
+export proc record(log: Log, severity: Severity, message: Str, source = "lifecycle/events.xsh") {
   let enabled = match log.level {
     Off => false
     Errors => severity == Failure
@@ -54,16 +54,16 @@ export proc record(log: Log, severity: Severity, message: Str) {
   if let file = log.file {
     if enabled {
       let level = if log.show_level { match severity { Failure => ":ERROR", Notice => ":INFO" } } else { "" }
-      let origin = if log.show_origin { ":lifecycle/events.xsh" } else { "" }
+      let origin = if log.show_origin { f":{source}" } else { "" }
       if let Ok(end) = file.size() { let _ = file.write_at(end, f"[{log.id}{level}{origin}] {message.replace("\n", with: " ")}\n") }
     }
   }
 }
 
 ## Report a cleanup failure without replacing the primary operation's result.
-export proc cleanup(log: Log, operation: Str, problem: Error) {
+export proc cleanup(log: Log, operation: Str, problem: Error, source: Str) {
   let detail = if let number = problem.errno { f" (errno {number})" } else { "" }
-  record(log, Failure, f"{operation} failed{detail}: {problem.message}")
+  record(log, Failure, f"{operation} failed{detail}: {problem.message}", source:)
 }
 
 ## Closes the file.

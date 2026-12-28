@@ -202,7 +202,7 @@ export proc replace_drive(board: Board, id: Str, path: Path, journal: log.Log) -
         Ok(value) => value
         Err(problem) => {
           if let Err(cleanup) = devices.close(opened) {
-            log.cleanup(journal, "closing rejected backing", cleanup)
+            log.cleanup(journal, "closing rejected backing", cleanup, "lifecycle/board.xsh")
           }
           return Err(problem)
         }
