@@ -31,14 +31,15 @@ tempdir dir {
   let current = board.Board(machine: config, vm:, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots: [slot], bus: windows)
   let count = descriptors()?
   let broken = {...current, vm: {...vm, fd: -1}}
+  let journal = log.Log(id: "test", level: log.Off)
   for _ in range(10) {
-    assert board.replace_drive(broken, "d", after) is Err(_)
-    assert board.replace_drive(current, "d", dir / "absent") is Err(_)
+    assert board.replace_drive(broken, "d", after, journal) is Err(_)
+    assert board.replace_drive(current, "d", dir / "absent", journal) is Err(_)
     assert old.file.read_at(0, 512)? == bytes.zero(512)?
     assert descriptors()? == count
   }
   let control = routes.Control(id: "test", phase: routes.Running, machine: config)
-  let monitor = events.Monitor(control:, server: null, board: current, log: log.Log(id: "test", level: log.Off), console: false)
+  let monitor = events.Monitor(control:, server: null, board: current, log: journal, console: false)
   let changed = events.perform(monitor, routes.ReplaceDrive(routes.DriveChange(id: "d", path: after)))?
   assert changed.control.machine.drives[0].path == after
   assert old.file.size() is Err(_)

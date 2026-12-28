@@ -60,5 +60,11 @@ export proc record(log: Log, severity: Severity, message: Str) {
   }
 }
 
+## Report a cleanup failure without replacing the primary operation's result.
+export proc cleanup(log: Log, operation: Str, problem: Error) {
+  let detail = if let number = problem.errno { f" (errno {number})" } else { "" }
+  record(log, Failure, f"{operation} failed{detail}: {problem.message}")
+}
+
 ## Closes the file.
 export proc close(log: Log) -> Result[Unit, Error] { if let file = log.file { file.close() } }

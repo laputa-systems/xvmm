@@ -29,5 +29,11 @@ tempdir dir {
   log.close(quiet)
   assert held.read_text()? == "[test:INFO:lifecycle/events.xsh] first\n[test] second\n"
   assert name.read_text()? == "other"
+  let journal = log.change(initial, name, "Error")?
+  if let Err(problem) = files.open(dir / "missing") {
+    log.cleanup(journal, "closing rejected backing", problem)
+    assert name.read_text()? == f"[test] closing rejected backing failed (errno 2): {problem.message}\n"
+  } else { exit 1 }
+  log.close(journal)
 }
 print "file and log controls passed"

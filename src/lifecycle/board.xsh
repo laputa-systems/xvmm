@@ -11,6 +11,7 @@ use devices.serial.uart
 use host.kvm
 use lifecycle.bus
 use lifecycle.devices
+use lifecycle.log
 use memory.guest
 use virtio.pci.space
 use virtio.queue.ring
@@ -192,7 +193,7 @@ export proc device_ready(board: Board, index: Int, fd: Int, events: List[Str]) -
 export type Replacement = {board: Board, previous: devices.Model}
 
 ## On failure the original board and backing file are still usable.
-export proc replace_drive(board: Board, id: Str, path: Path) -> Result[Replacement, Error] {
+export proc replace_drive(board: Board, id: Str, path: Path, journal: log.Log) -> Result[Replacement, Error] {
   for index in range(board.slots.len()) {
     if board.slots[index].id == id {
       let previous = board.slots[index].model
@@ -201,7 +202,7 @@ export proc replace_drive(board: Board, id: Str, path: Path) -> Result[Replaceme
         Ok(value) => value
         Err(problem) => {
           if let Err(cleanup) = devices.close(opened) {
-            return Err(errors.VmmError.Host(f"{problem.message}, closing replacement: {cleanup.message}"))
+            log.cleanup(journal, "closing rejected backing", cleanup)
           }
           return Err(problem)
         }
