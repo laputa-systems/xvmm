@@ -1,6 +1,6 @@
 # Snapshot publication API v1
 
-This is a proposed XVMM extension for the private control socket. No route is enabled. The Firecracker-compatible `/snapshot/create` and `/snapshot/load` paths, their two independent filenames and all existing parity checks remain unchanged. Passing an extension test earns no credit for `L-X86:SNAP/crash`.
+This is a proposed XVMM extension for the private control socket. The [manifest codec](../src/snapshot/store/manifest.xsh) implements the framing and checks image integrity. No route is enabled. The Firecracker-compatible `/snapshot/create` and `/snapshot/load` paths, their two independent filenames and all existing parity checks remain unchanged. Passing an extension test earns no credit for `L-X86:SNAP/crash`.
 
 ## One publication point
 
@@ -42,6 +42,28 @@ The fixed 112-byte manifest uses little-endian unsigned integers. Offsets are ze
 The state begins at byte 112. Use the existing checksummed `XVMMSTAT` format with its own independent version. Require its memory digest to equal the lowercase hex encoding of bytes 48–79. Memory follows the state immediately, in ascending guest backing-file offset order. Full drive images follow memory in machine drive order. Require exactly `112 + S + M + sum(image lengths)` bytes, with no padding, parent image or trailing data. Check lengths by subtraction against the file size and configured quotas before allocation. Require M to match the validated machine layout. Reject unknown versions, nonzero flags, unsupported device encodings and differential images. The hashes detect damage and mismatched contents. Only load trusted images from the authorized writer.
 
 Each machine drive must match exactly one device record by ID. The `block-v1` record's state starts with the image length as a little-endian u64 and its raw 32-byte SHA-256, followed by the versioned block model state. The manifest's state digest binds those identities. GET and load must verify each image digest and reject missing, duplicate, unreferenced or misordered records. A drive path in machine metadata grants no access and must never be reopened on restore.
+
+### Checking the format
+
+`inspect` takes exactly 112 bytes, the descriptor's extent and three byte limits. Call it before allocating the state buffer. The returned sizes are unverified until the digests match. `verify` is an in-memory check for bounded fixtures. It requires the entire image to be available already. It checks the nested state checksum and processor layout, RAM length and binding, and each ordered block image. It refuses network and vsock configurations. The model suffix of a block record must be present but remains opaque. Successful verification says nothing about model validity, processor compatibility, authorization or durable publication.
+
+Run the controls from the readiness checkout on Threadripper. The first module directory supplies the reviewed state codec at the [XV0 checkpoint](roadmap.md#status). The readiness checkout alone has a stub for that codec. A clean recovery clone of the same revision can replace `subject`.
+
+```sh
+(
+  set -eu
+  subject="$HOME/repos/laputa-systems/xvmm/.work/tmp/requal"
+  test "$(git -C "$subject" rev-parse HEAD)" = 8a5d391e1ebc58e51321fc43bd154a69fb2b9f7d
+  test -z "$(git -C "$subject" status --porcelain)"
+  runtime="$HOME/.cache/xvmm/runtime-1037091d82cda3f0/xsh"
+  printf '%s  %s\n' 1037091d82cda3f075164ab4334c4aacf0bcc9deec37be4505e95117a985c195 "$runtime" | sha256sum -c -
+  mkdir -p .work/tmp
+  export TMPDIR="$PWD/.work/tmp" XSH_MODULE_PATH="$subject/src:$PWD/src"
+  agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/manifest.xsh
+)
+```
+
+The test holds a rooted stream across a rename in a private directory. It exercises refusal to overwrite, replacement, directory sync and symlink rejection. It cannot establish crash durability. In the pinned XSH, `FsRoot.read_regular` returns same-descriptor metadata but caps reads at 16 MiB. `read_chunks` streams from one descriptor without returning that metadata. `fs.open_file` takes a host path. [rooted_write_atomic](https://github.com/laputa-systems/xsh/blob/3143553a3b6d9ba3f96e0e888cb3712c2c1b0455/src/modules/fs.rs#L973-L1016) drops the file without checking close and reports the same error kind for failures on either side of rename. The test uses it only to stage disposable fixtures. Keep publication disabled until the supervisor and runtime can meet the full contract below.
 
 ## Ownership and commit
 
