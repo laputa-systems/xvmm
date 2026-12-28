@@ -159,7 +159,7 @@ export proc write_differential(ram: guest.Memory, path: Path, pages: List[Int]) 
   publish(path, Ram(ram, pages))
 }
 
-stream chunks(file: FsFile, size: Int) -> Stream[Bytes] {
+stream file_chunks(file: FsFile, size: Int) -> Stream[Bytes] {
   var offset = 0
   while offset < size {
     let length = if size - offset < CHUNK { size - offset } else { CHUNK }
@@ -172,7 +172,7 @@ stream chunks(file: FsFile, size: Int) -> Stream[Bytes] {
 
 ## Hashes the specified extent of the opened image.
 export proc digest(file: FsFile, size: Int) -> Result[Digest, Error] {
-  hash.digest_stream(chunks(file, size), "sha256")
+  hash.digest_stream(file_chunks(file, size), "sha256")
 }
 
 stream contents(ram: guest.Memory) -> Stream[Bytes] {
@@ -191,7 +191,7 @@ export proc fingerprint(ram: guest.Memory) -> Result[Str, Error] {
 
 proc copy_into(file: FsFile, ram: guest.Memory) -> Result[Unit, Error] {
   var offset = 0
-  for data in chunks(file, ram.size) {
+  for data in file_chunks(file, ram.size) {
     ram.map.write_at(offset, data)?
     offset += data.len()
   }
