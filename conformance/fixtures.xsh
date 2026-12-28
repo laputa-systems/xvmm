@@ -1,6 +1,8 @@
-##! Prepares the guest files of the cases in a directory: fixtures.xsh -- FILES
+##! Prepares the guest files of the cases: fixtures.xsh
 ##! Builds the guests in this tree, fetches the pinned files that have a source
-##! and checks that the others were put there.
+##! and checks that the others were put there. It prints the directory.
+
+use evidence
 
 type Fixture = {url: Str?, size: Int, sha256: Str}
 
@@ -46,10 +48,10 @@ proc build(files: Path, guests: Path) {
   run gcc @FLAGS $source -o $init
 }
 
-exit 2 unless args.len() == 1
-let files = fp"{args[0]}"
-files.mkdir(parents: true)
 let home = process.script_path()?.resolve()?.parent()
+let files = evidence.files(home)?
+files.mkdir(parents: true)
+print (files.display())
 build(files.resolve()?, home / "guest")
 let pins = json.decode((home / "fixtures.json").read_text()?)?.require(Map[Fixture])?
 for {key, value} in pins { obtain(files.resolve()?, key, value) }
