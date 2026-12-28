@@ -38,6 +38,10 @@ Each family expands into individually frozen case IDs with positive and negative
 | CONSUMER | Actual pinned Laputa Linux and Asterinas x86 guest boot, barrier, trust journal, restore, two-guest isolation, persistent cache identity and cleanup. Existing harness asserts serial/output state; adapters only select binary and explicitly documented platform path, not altered assertions. |
 | PROVENANCE | Runtime and sysroot verified; process/exec evidence proves no Firecracker/QEMU/BloodVM/libkrun subject delegation; independent evaluator identifies candidate revision; mutation controls fail wrong/missing/hung/fixture-recognizing subject. |
 
+### API configuration before snapshot load
+
+Firecracker records its pre-boot path before applying a configuration request, so it refuses a later snapshot load even after a configuration request failed. XVMM records a configuration only when the request was accepted and changed the machine description; a rejected request has no effect and leaves a later load eligible. No frozen case distinguishes the two, and a successful configuration write still refuses a load.
+
 ### Security and durability invariants
 
 For `L-X86:VQ/malformed`, Firecracker completed a read with an eight-byte request header. Its [original result](../conformance/reference-failure.json) remains a reference failure. XVMM requires all 16 header bytes before backend I/O. Consume the malformed chain with used length zero and leave status and data untouched. All later requests retain their original expectations, including the successful sector 7 read. The owner approved this exception after independent review.

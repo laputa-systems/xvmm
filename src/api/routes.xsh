@@ -11,7 +11,12 @@ use lifecycle.log
 export enum Phase { Configuring, Running, Paused }
 
 ## All the API knows. machine is final once the phase leaves Configuring.
-export type Control = {id: Str, phase: Phase, machine: machine.Machine}
+## configured records that a configuring request was accepted and changed the
+## machine description: a snapshot load is refused afterwards. Firecracker
+## records its boot-path flag before applying a request, so it also refuses a
+## load after a failed configuration request; XVMM leaves a rejected request
+## with no effect and records nothing.
+export type Control = {id: Str, phase: Phase, machine: machine.Machine, configured: Bool = false}
 
 ## PUT /snapshot/create.
 export type SnapshotFiles = {state: Path, memory: Path, differential: Bool}
@@ -265,7 +270,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
       let fields = config.filtered(config.MachineFields, value)?
       let body = fields.require_exact(config.MachineBody)?
       let described = config.with_machine(control.machine, body)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     BootSourceResource => {
       if !rest.is_empty() { return bad(f"PUT {request.path}") }
@@ -276,7 +281,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
       check_file(fp"{body.kernel_image_path}", false)?
       if let initrd = body.initrd_path { check_file(fp"{initrd}", false)? }
       let described = config.with_boot(control.machine, body)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     DrivesResource => {
       return wrong("the machine has started") unless control.phase == Configuring
@@ -289,7 +294,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
       guard let host = body.path_on_host else { return bad("a drive needs path_on_host") }
       check_file(fp"{host}", !(body.is_read_only ?? false))?
       let described = config.with_drive(control.machine, body)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     NetworkInterfacesResource => {
       return wrong("the machine has started") unless control.phase == Configuring
@@ -300,7 +305,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
       let body = fields.require_exact(config.InterfaceBody)?
       if body.iface_id != id { return bad("The id from the path does not match the id from the body") }
       let described = config.with_interface(control.machine, body)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     VsockResource => {
       if !rest.is_empty() { return bad(f"PUT {request.path}") }
@@ -308,7 +313,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
       let fields = config.filtered(config.VsockFields, value)?
       let body = fields.require_exact(config.VsockBody)?
       let described = config.with_vsock(control.machine, body)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     LoggerResource => {
       if !rest.is_empty() { return bad(f"PUT {request.path}") }
@@ -336,6 +341,7 @@ proc decide_put(control: Control, resource: Resource, rest: List[Str], request: 
         }
         LoadSnapshot => {
           return wrong("the machine has started") unless control.phase == Configuring
+          return bad("the machine is configured") if control.configured
           let fields = config.filtered(config.SnapshotLoadFields, value)?
           let body = fields.require_exact(LoadBody)?
           if body.clock_realtime ?? false { return no("clock_realtime") }
@@ -395,7 +401,7 @@ proc decide_patch(control: Control, resource: Resource, rest: List[Str], request
         smt: body.smt ?? control.machine.smt, track_dirty_pages: body.track_dirty_pages ?? control.machine.track_dirty_pages,
       )
       let described = config.with_machine(control.machine, update)?
-      return Ok(reply({...control, machine: described}, empty()))
+      return Ok(reply({...control, machine: described, configured: true}, empty()))
     }
     VmResource => {
       if !rest.is_empty() { return bad(f"PATCH {request.path}") }
