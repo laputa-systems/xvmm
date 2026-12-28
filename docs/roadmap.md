@@ -14,15 +14,23 @@ XV0 is running on **Threadripper** in `~/repos/laputa-systems/xvmm`. The readine
 
 The guest files and the runtime are only on Threadripper, in `~/.cache/xvmm/files-56ffc03b715e7aee` and `runtime-1037091d82cda3f0`. `fixtures.xsh` makes the first. `laputa.xsh` builds `laputa.tar`; the Asterinas kernel, root image and initial disk come from Laputa's build `fc7228a63b40` in `.out/asterinas-firecracker/builds`. [fixtures.json](../conformance/fixtures.json) has their digests.
 
-**Dry run.** Run the following on Threadripper from the primary checkout. Leave the Mac transfer idle. Set each lane's own `.work/tmp` as its TMPDIR. The scratch clone has its own local origin. Never publish its main or its signing key.
+**Dry run.** Run this on Threadripper from any checkout. The absolute path selects the live scratch clone and its matching controller store. Leave the Mac transfer idle. Set each lane's own `.work/tmp` as its TMPDIR. The scratch clone has its own local origin. Never publish its main or its signing key.
 
 ```sh
-unset XVMM_KVM_HOST
-export XVMM_STATE="$PWD/.work/tmp/swarm-state"
-cd .work/tmp/swarm
-export TMPDIR="$PWD/.work/tmp"
-bootstrap/buildlib-tasks dev/lanes.xsh status
+(
+  set -eu
+  unset XVMM_KVM_HOST
+  scratch="$HOME/repos/laputa-systems/xvmm/.work/tmp"
+  export XVMM_STATE="$scratch/swarm-state"
+  test -d "$XVMM_STATE/store.git"
+  cd "$scratch/swarm"
+  export TMPDIR="$PWD/.work/tmp"
+  git rev-parse HEAD
+  bootstrap/buildlib-tasks dev/lanes.xsh status
+)
 ```
+
+Compare the printed Git revision with the controller's main. A different head can be an ungraded proposal. Status describes the controller, never the readiness checkout. If the clone or store is absent, use the latest verified bundle below and report its state as historical. Do not initialize a store over existing evidence. Only the coordinator can verify live agent ownership from the session roster. Without that roster, inspect read-only and leave claims alone.
 
 **Recovery.** `~/.local/state/xvmm/xv0-a289330` holds the verified key-free Git bundle `lanes.bundle` (API tip on `lane/api`), evaluator bundle, signed reviews and reftable store under `receipts/store.git`, and the replay logs. To verify in fresh scratch, clone the lanes bundle with `--branch lane/api`, exclude `.work/` locally, create a new private XVMM_STATE and copy the receipt store into it. Clone `evaluator.bundle` there as `trust` with `--branch main`. Run `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` from the clone. This replays evidence without a signing key. Never overwrite live work or reuse this signer for XV1. The older private transfer archive in `~/.local/state/xvmm/xv0-5e64ba7` contains a scratch key and predates the verified checkpoint. Retire it with the dry run. Preserve the separate `scratch/ref` worktree and its `ref.patch` there.
 
