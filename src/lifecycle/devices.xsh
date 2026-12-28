@@ -77,6 +77,14 @@ export proc ready(model: Model, queues: List[ring.Queue], ram: guest.Memory, fd:
   }
 }
 
+## Only a successfully activated device may use the driver's feature choices.
+export pure activate(model: Model, accepted: Int) -> Model {
+  match model {
+    Net(it) => Net({...it, accepted})
+    else => model
+  }
+}
+
 ## Returns the model as opened.
 export proc reset(model: Model) -> Result[Model, Error] {
   match model { Block(it) => Ok(Block(block.reset(it)?)), Net(it) => Ok(Net(nic.reset(it)?)), Vsock(it) => Ok(Vsock(vsock.reset(it)?)) }

@@ -12,7 +12,8 @@ export const TYPE = 1
 export const QUEUES = 2
 
 ## An open interface. received holds a frame the guest has no buffer for yet.
-export type Nic = {interface: machine.NetworkInterface, tap: Int, received: Bytes = b""}
+## Activation latches the negotiated features until reset.
+export type Nic = {interface: machine.NetworkInterface, tap: Int, received: Bytes = b"", accepted: Int = 0}
 
 ## The device after serving its queues, and the queues whose driver wants an interrupt.
 export type Served = {device: Nic, queues: List[ring.Queue], interrupts: List[Int]}
@@ -43,7 +44,7 @@ export proc ready(_device: Nic, _queues: List[ring.Queue], _ram: guest.Memory, _
 }
 
 ## Ends every transfer and returns the device as opened.
-export proc reset(device: Nic) -> Result[Nic, Error] { Ok(device) }
+export proc reset(device: Nic) -> Result[Nic, Error] { Ok({...device, received: b"", accepted: 0}) }
 
 ## Releases every host resource.
 export proc close(_device: Nic) -> Result[Unit, Error] {

@@ -133,7 +133,8 @@ proc after_write(board: Board, done: bus.Written) -> Result[Board] {
       for queue in bus.queues(changed.bus, index) {
         if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok({...changed, bus: bus.failed(changed.bus, index)}) } }
       }
-      Ok(changed)
+      let active = devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index))
+      Ok(with_model(changed, index, active))
     }
     bus.Reset(index) => Ok(with_model(changed, index, devices.reset(board.slots[index].model)?))
     bus.Notify(notified) => {

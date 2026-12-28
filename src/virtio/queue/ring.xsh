@@ -27,8 +27,9 @@ export type Queue = {
 ## 2^63 or more is negative.
 export type Buffer = {address: Int, length: Int, writable: Bool}
 
-## A request: the index of its first descriptor and its buffers in order.
-export type Chain = {head: Int, buffers: List[Buffer]}
+## A bounded descriptor walk. If terminated is false, NEXT was still set at
+## the traversal limit. Complete the request with zero bytes without doing I/O.
+export type Chain = {head: Int, buffers: List[Buffer], terminated: Bool}
 
 ## The next request, or null when the driver has published no more.
 export type Taken = {queue: Queue, chain: Chain?}

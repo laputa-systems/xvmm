@@ -79,8 +79,14 @@ pure verdict(program: List[Instruction], call: Call, architecture = X86_64) -> R
   fail "the filter does not end"
 }
 
-let full = parsed(confine.filter(everything)?)?
-let least = parsed(confine.filter(nothing)?)?
+let group = process.current_pid()?
+let full = parsed(confine.filter(everything, group)?)?
+let least = parsed(confine.filter(nothing, group)?)?
+for program in [full, least] {
+  for signal in range(65) {
+    assert verdict(program, Call(number: 234, first: group + 1, second: group + 1, third: signal))? == "killed"
+  }
+}
 
 # The names of calls that do not get the expected verdict.
 pure others(program: List[Instruction], calls: List[Named], expected: Str) -> Result[Str] {

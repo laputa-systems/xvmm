@@ -41,6 +41,14 @@ pure with_window(windows: List[transport.Transport], device: Int, changed: trans
   Windows([if index == device { changed } else { windows[index] } for index in range(windows.len())])
 }
 
+## The mask negotiated on this transport, including common virtio bits.
+export pure accepted(bus: Bus, device: Int) -> Int {
+  match bus {
+    Windows(windows) => windows[device].accepted
+    Pci(it) => it.functions[device].accepted
+  }
+}
+
 ## The queues of a device.
 export pure queues(bus: Bus, device: Int) -> List[ring.Queue] {
   match bus {

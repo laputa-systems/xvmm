@@ -63,6 +63,7 @@ proc cycle(ram: guest.Memory) {
   for _ in range(3) {
     let next = ring.take(queue, ram)?
     guard let chain = next.chain else { fail "no request" }
+    assert chain.terminated == (chain.head == 8)
     print f"{chain.head}: {chain.buffers.len()} buffers"
     queue = ring.finish(next.queue, ram, chain, 0)?
   }

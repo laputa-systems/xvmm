@@ -8,8 +8,8 @@ use virtio.queue.ring
 ## What a device offers. features excludes VIRTIO_F_VERSION_1.
 export type Kind = {device_type: Int, features: Int, queue_count: Int}
 
-## One function: what it offers, its queues and its registers.
-export type Function = {kind: Kind, queues: List[ring.Queue]}
+## One function. accepted is the feature mask chosen by the driver.
+export type Function = {kind: Kind, queues: List[ring.Queue], accepted: Int = 0}
 
 ## The bus. Device N of the machine is function N.
 export type Space = {functions: List[Function]}
