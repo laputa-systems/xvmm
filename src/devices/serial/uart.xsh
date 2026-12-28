@@ -75,10 +75,11 @@ export pure write(uart: Uart, register: Int, value: Int) -> Step {
   }
 }
 
-## How many bytes the port can take from the host now.
+## How many bytes the port can take from the host now, never less than none.
 export pure room(uart: Uart) -> Int { FIFO_SIZE - uart.input.len() }
 
-## Queues bytes from the host for the guest.
+## Queues bytes from the host for the guest. In loopback they are dropped, and no
+## more are kept than the port has room for.
 export pure received(uart: Uart, data: Bytes) -> Step {
   step(uart, {...uart, input: bytes.concat([uart.input, data])})
 }

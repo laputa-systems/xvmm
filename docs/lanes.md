@@ -15,7 +15,7 @@ For the agent that owns one unit of [the plan](../conformance/plan.json). The co
    ```
 
 5. Read the difference, change the code, run it again. Commit as soon as a case newly matches and none of the unit is lost: `feat(api): parse the request line`. At most 72 characters, lowercase, imperative.
-6. Before you hand over, play the whole unit three times at once, `case.xsh UNIT UNIT UNIT`, which shows most races, and commit everything. `git status --short` must be empty.
+6. Before you hand over, play the whole unit three times at once, `case.xsh UNIT UNIT UNIT`, which shows most races, and commit everything. `git status --short` must be empty. Do not push: the coordinator moves the lane onto main and publishes it.
 
 The script checks the types of all sources first and prints the errors, so run it after every edit. It takes about seven seconds. A line `-` was expected and is missing, a line `+` was printed instead. `the monitor said` shows standard error of the monitor.
 
@@ -77,7 +77,7 @@ What the reference does that its transcripts do not explain. Numbers are hexadec
 
 **boot-x86.** `asterinas`, `smp2` and `smp4` need ACPI tables in RAM before the kernel starts. The reference puts the RSDP at 0xe0000 (`layout.SYSTEM_END`), where a PVH guest looks for it, and names it in `acpi_rsdp_addr` of the boot parameters. An XSDT, FADT, MADT and DSDT belong between 0x9fc00 and 0xe0000, which the memory map already calls reserved; the cases compare that map, so keep it. The MADT lists one local APIC per processor and the I/O APIC at 0xfec00000 with base 0. Every checksum must be right. With ACPI, Linux finds the first serial port only through the DSDT, which therefore describes COM1 and the keyboard controller in AML as the reference does; without them the console stays silent.
 
-**serial-irq.** The transmitter interrupt is latched. While it is enabled, a written byte or a write of the enable register sets it; reading the interrupt identification returns it once and clears it; turning it off does not clear it. The probe prints every result over the same port, which sets it again. Line control starts at 3.
+**serial-irq.** The transmitter interrupt is latched. While it is enabled, a written byte or a write of the enable register sets it; reading the interrupt identification returns it once and clears it, unless received data is the reason returned; turning it off does not clear it. In loopback a written byte comes back as input and what the host types is lost. The guest can fill the input there too, so the limit of 64 bytes holds for every way in. The probe prints every result over the same port, which sets it again. Line control starts at 3.
 
 **memory-queue.** A malformed queue never fails the machine. The specification's checks come first: size a power of two up to the maximum, descriptor table aligned to 16, driver ring to 2, device ring to 4, all in RAM. Indexes count modulo 65536. Publish the used entry before the index, with `fence` between them, and read the available index before the ring entry. After asking for a notification, look at the available index once more: a request published just before would otherwise wait for ever.
 
