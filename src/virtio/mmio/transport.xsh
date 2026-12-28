@@ -13,6 +13,8 @@ const ACKNOWLEDGE = 1
 const DRIVER = 2
 const DRIVER_OK = 4
 const FEATURES_OK = 8
+# The device asks for a reset; the driver gave up.
+const NEEDS_RESET = 64
 const FAILED = 128
 
 ## What the device offers and what the driver chose. features excludes VERSION_1.
@@ -41,7 +43,7 @@ export pure fresh(device_type: Int, features: Int, queue_count: Int) -> Transpor
 }
 
 ## Whether the driver finished its setup.
-export pure active(transport: Transport) -> Bool { transport.status.bit_and(DRIVER_OK + FAILED) == DRIVER_OK }
+export pure active(transport: Transport) -> Bool { transport.status.bit_and(DRIVER_OK + NEEDS_RESET + FAILED) == DRIVER_OK }
 
 ## Reads a register or the device configuration. Other accesses read zeros.
 export pure read(transport: Transport, configuration: Bytes, offset: Int, width: Int) -> Result[Bytes, Error] {
@@ -148,4 +150,4 @@ export pure reconfigured(transport: Transport) -> Transport {
 }
 
 ## Marks a device whose queues the device cannot use.
-export pure failed(transport: Transport) -> Transport { {...transport, status: transport.status.bit_or(FAILED)} }
+export pure failed(transport: Transport) -> Transport { {...transport, status: transport.status.bit_or(NEEDS_RESET)} }

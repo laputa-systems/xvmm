@@ -8,7 +8,8 @@ use memory.guest
 export const MAX_SIZE = 256
 
 ## The driver's settings and how far the device got. The addresses are
-## guest-physical. event_index says that the driver accepted
+## guest-physical. next_available, next_used and settled count requests modulo
+## 65536, as the rings do. event_index says that the driver accepted
 ## VIRTIO_F_EVENT_IDX, and settled is next_used at the last settle.
 export type Queue = {
   size: Int = 0,
