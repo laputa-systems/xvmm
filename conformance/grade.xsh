@@ -67,7 +67,7 @@ for index in range(playable.len()) { results[playable[index]] = first[index] }
 # A case that failed for lack of time on a busy host gets another chance, and
 # counts only when it then passes twice in a row.
 let again = [id for id in playable if ! id.starts_with(LONG) and ! matches(id, results[id]) and "Unsupported" not in results[id].failure]
-let second = round(again, 4, SECOND_ROUND)?
+let second = round(again, 8, SECOND_ROUND)?
 let promising = [index for index in range(again.len()) if matches(again[index], second[index])]
 let third = round([again[index] for index in promising], 4, SECOND_ROUND)?
 for position in range(promising.len()) {
