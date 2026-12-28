@@ -44,7 +44,7 @@ The Linux release workflow at the pinned XSH commit explicitly sets `XSH_LIBC=cr
 
 The two programs in [native/abi](../native/abi) are temporary single-page test fixtures. Run only the repository's trusted input with a supervisor deadline. XSH supplies a fresh challenge. Linux returns raw port and byte pairs through halt. The reference boots the ELF containing that code and resets at the guest's reset request. HVF uses the instruction pair in [nonce-arm64.S](../tests/host/nonce-arm64.S) and returns the exception class and register value. These different exit mechanisms are checked separately. Neither probe implements a product backend.
 
-Replace the probes when the runtime supports owned VM, memory slot and vCPU handles. Require checked access by offset, snapshot copies of exit data, typed register operations, a bounded run with explicit interrupt, and destruction in reverse ownership order. Retain the memory mapping while any slot is registered. Keep arbitrary caller pointers and unrestricted ioctls outside the API. XSH owns the loader, event dispatch, serial, reset and device policy.
+`src` does not use the probes. The runtime owns its VM, memory slot and vCPU handles, and offers checked access by offset, copies of exit data, typed register operations, a run that another thread can interrupt, and destruction in reverse ownership order. It retains the memory mapping while any slot is registered. Arbitrary caller pointers and unrestricted ioctls stay outside the API. XSH owns the loader, event dispatch, serial, reset and device policy. Remove the Linux probe when the pinned runtime has these operations, and the HVF probe when the runtime has the same for HVF.
 
 ## Reference selection and exact pins
 
