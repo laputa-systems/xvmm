@@ -23,7 +23,8 @@ for index in range(recorded.len()) {
   let id = recorded[index]
   let {transcript, failure, ..} = first[index]
   if failure != "" { problems += [f"{id}: {failure}"] }
-  if transcript != second[index].transcript { problems += [f"{id} differs between two runs"] }
+  let again = second[index].transcript
+  if transcript != again { problems += [f"{id} differs between two runs\n-- first\n{transcript}\n-- second\n{again}"] }
   cases[id] = evidence.Expected(source: "firecracker", transcript: transcript.lines())
 }
 for {key, value} in written { cases[key] = evidence.Expected(source: "contract", transcript: value) }

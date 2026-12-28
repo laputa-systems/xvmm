@@ -5,6 +5,7 @@ use cases.api
 use cases.blk
 use cases.boot_x86
 use cases.cfg
+use cases.consumer
 use cases.irq
 use cases.modules
 use cases.network
@@ -29,6 +30,7 @@ export proc play(id: Str, kit: guest.Kit) -> Result[Str, Error] {
     "BLK" => blk.play(name, kit)
     "BOOT-X86" => boot_x86.play(name, kit)
     "CFG" => cfg.play(name, kit)
+    "CONSUMER" => consumer.play(name, kit)
     "IRQ" => irq.play(name, kit)
     "NET" => network.play(name, kit)
     "PCI" => pci.play(name, kit)

@@ -126,9 +126,6 @@ pure foreign(name: Str) -> List[session.Step]? {
       session.put("/drives/a", "{\"drive_id\":\"a\",\"path_on_host\":\"kernel\",\"is_root_device\":false,\"rate_limiter\":{\"ops\":{\"size\":10,\"refill_time\":100}}}"),
     ]
     "huge-pages" => [session.put("/machine-config", "{\"vcpu_count\":1,\"mem_size_mib\":128,\"huge_pages\":\"2M\"}")]
-    "uffd" => [
-      session.put("/snapshot/load", "{\"snapshot_path\":\"kernel\",\"mem_backend\":{\"backend_type\":\"Uffd\",\"backend_path\":\"uffd.sock\"}}"),
-    ]
     "passthrough" => [session.put("/device-passthrough/a", "{\"id\":\"a\",\"path\":\"/dev/null\"}")]
     else => null
   }
@@ -146,7 +143,6 @@ proc external_state(kit: guest.Kit) -> Result[Str] {
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   if name.starts_with("refuse-") {
     if let steps = foreign(name[7..]) {
-      return guest.perform(guest.serve(kit)?, steps, ms: 100) when name[7..] == "uffd"
       return before_start(kit, steps)
     }
   }
@@ -155,6 +151,8 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "get-machine" => before_start(kit, [
       session.get("/machine-config"), session.put("/machine-config", "{\"vcpu_count\":2,\"mem_size_mib\":256}"), session.get("/machine-config"),
       session.change("/machine-config", "{\"track_dirty_pages\":true}"), session.get("/machine-config"),
+      session.put("/machine-config", "{\"vcpu_count\":2,\"mem_size_mib\":128,\"smt\":true,\"track_dirty_pages\":false,\"huge_pages\":\"None\",\"pcie_hotplug_ports\":0,\"cpu_template\":\"None\"}"),
+      session.get("/machine-config"), session.change("/machine-config", "{\"mem_size_mib\":256}"), session.get("/machine-config"),
     ])
     "put-machine" => {
       guest.prepare(kit, [probe.start_cpu(1), probe.start_cpu(2), probe.start_cpu(3), probe.info()])
@@ -184,7 +182,9 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
       let other = guest.Disk(file: "other")
       guest.perform(guest.serve(kit)?, [
         @guest.configure(guest.Machine())?, session.put("/drives/disk", guest.drive_body(other)?), session.put("/drives/disk", guest.drive_body({...other, file: "absent"})?),
-        session.put("/drives/wrong", guest.drive_body(guest.Disk())?), session.put("/drives/disk", guest.drive_body(guest.Disk())?), session.start(),
+        session.put("/drives/wrong", guest.drive_body(guest.Disk())?), session.put("/drives/disk", guest.drive_body(guest.Disk())?),
+        session.put("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"disk\",\"is_root_device\":false,\"cache_type\":\"Unsafe\",\"io_engine\":\"Sync\",\"rate_limiter\":null}"),
+        session.start(),
       ])
     }
     "patch-drive" => patch_drive(kit)
@@ -227,6 +227,10 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
       session.put("/actions", "{\"action_type\":\"SendCtrlAltDel\"}"), session.put("/actions", "{\"action_type\":\"FlushMetrics\"}"), session.put("/actions", "{\"action_type\":\"Halt\"}"),
     ])
     "refuse-nested" => guest.play(kit, [probe.cpuid_bits(1, 2, 32), probe.cpuid_bits(2147483649, 2, 4)])
+    # The memory file exists, so taking its path for a file would load it.
+    "refuse-uffd" => loaded(kit, [
+      session.put("/snapshot/load", "{\"snapshot_path\":\"state\",\"mem_backend\":{\"backend_type\":\"Uffd\",\"backend_path\":\"memory\"}}"),
+    ])
     "refuse-external-state" => external_state(kit)
     else => fail f"no case API/{name}"
   }

@@ -86,14 +86,17 @@ export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allow
     let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
     return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", own(dir).display(), @[path.display() for path in far], @sandbox])
   }
-  launch(dir, ["/bin/sh", "-c", ENDING, own(dir).display(), @sandbox])
+  enclosed(dir, sandbox)
 }
+
+## Starts a program that makes its own sandbox and has its files in dir.
+export proc enclosed(dir: Path, line: List[Str]) -> Result[Session, Error] { launch(dir, ["/bin/sh", "-c", ENDING, own(dir).display(), @line]) }
 
 ## Starts a monitor as open does, but without setting no_new_privs for it.
 export proc bare(subject: Subject, dir: Path, words: List[Str]) -> Result[Session, Error] {
   let binds = [@subject.binds, "/bin", "/bin", "/lib", "/lib", "/usr/lib", "/usr/lib", "/sbin", "/sbin", "/usr/bin", "/usr/bin"]
   let sandbox = ["/usr/bin/unshare", "-cmpfn", "--keep-caps", "--kill-child", "sh", (process.script_path()?.resolve()?.parent() / "bare.sh").display(), dir.display(), @binds, "--", "/usr/bin/env", "XSH_MODULE_PATH=/subject/src", @subject.program, @words]
-  launch(dir, ["/bin/sh", "-c", ENDING, own(dir).display(), @sandbox])
+  enclosed(dir, sandbox)
 }
 
 proc launch(dir: Path, line: List[Str]) -> Result[Session] {

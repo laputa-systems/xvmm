@@ -228,7 +228,7 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "log-path" => {
       let shown = logs(kit, [{name: "file", words: ["--log-path", "log", "--level", "Debug"], steps: []}])?
       (kit.dir / "log").write("earlier\n")
-      let _ = guest.finish(guest.start(kit, guest.Machine(), words: ["--log-path", "log", "--level", "Info"])?, ms: 200)?
+      let _ = guest.perform(guest.serve(kit, words: ["--log-path", "log", "--level", "Info"])?, [session.get("/")], ms: 0)?
       Ok([shown, f"earlier log kept {(kit.dir / "log").read_text()?.starts_with("earlier\n")}", commands(kit, [["--api-sock", "one.sock", "--log-path", "absent/log"]])?].join("\n"))
     }
     "warning-level" => Ok([

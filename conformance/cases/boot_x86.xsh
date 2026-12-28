@@ -129,6 +129,8 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
       probe.port_out(register(4), 24), probe.port_out(register(0), 65), probe.port_out(register(4), 8), probe.serial_read(ms: 100), probe.port_in(register(5)),
     ])
     "reboot" => guest.play(kit, [probe.say("before"), probe.port_in(100), probe.reset(), probe.say("after")])
+    # The status is 1. About one time in fifty, Firecracker loses it to a race
+    # between its threads and ends with 0: then freeze again.
     "shutdown" => guest.play(kit, [probe.say("before"), probe.triple_fault(), probe.say("after")], machine: guest.Machine(vcpus: 2))
     "invalid" => invalid(kit)
     "overlap" => overlap(kit)

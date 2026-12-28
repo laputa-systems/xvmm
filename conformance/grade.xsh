@@ -9,7 +9,9 @@ type Row = {profile: Str, id: Str, reference: Str, expected: Str, observed: Str,
 
 const CORPUS = ["blocked.json", "contract.json", "expected.json", "fixtures.json", "plan.json", "upstream.tsv"]
 const SECOND = 1000000000
-# The controller stops this program after 300 seconds. A case may take 40.
+# The controller stops this program after 300 seconds. A case may take 40, one of
+# Laputa's 100; those start first and are not repeated.
+const LONG = "L-X86:CONSUMER/"
 const FIRST_ROUND = 190
 const SECOND_ROUND = 240
 const RECORDED = "the recorded transcript"
@@ -49,7 +51,8 @@ let sources = [entry.path for entry in trusted if entry.path.relative_to(home).d
 let corpus = [entry.path for entry in trusted if entry.path.relative_to(home).display() in CORPUS]
 
 let subject = player.candidate(runtime, tree)
-let playable = [id for id in ids if id in frozen.cases]
+let known = [id for id in ids if id in frozen.cases]
+let playable = [@[id for id in known if id.starts_with(LONG)], @[id for id in known if ! id.starts_with(LONG)]]
 
 proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == frozen.cases[id].transcript }
 
@@ -63,7 +66,7 @@ let first = round(playable, 12, FIRST_ROUND)?
 for index in range(playable.len()) { results[playable[index]] = first[index] }
 # A case that failed for lack of time on a busy host gets another chance, and
 # counts only when it then passes twice in a row.
-let again = [id for id in playable if ! matches(id, results[id]) and "Unsupported" not in results[id].failure]
+let again = [id for id in playable if ! id.starts_with(LONG) and ! matches(id, results[id]) and "Unsupported" not in results[id].failure]
 let second = round(again, 4, SECOND_ROUND)?
 let promising = [index for index in range(again.len()) if matches(again[index], second[index])]
 let third = round([again[index] for index in promising], 4, SECOND_ROUND)?

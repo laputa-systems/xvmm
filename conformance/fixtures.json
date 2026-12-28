@@ -13,5 +13,20 @@
     "url": null,
     "size": 526,
     "sha256": "4764fc03a4bcb4f699c15edc3ce4662ada4d4980856056072bf96b5b48c81e42"
+  },
+  "laputa.tar": {
+    "url": null,
+    "size": 131082240,
+    "sha256": "564203b8ec9326ab926f734ea9b58356e436f50cc4ab2498041d7b890f8a8478"
+  },
+  "laputa-root.ext2": {
+    "url": null,
+    "size": 536870912,
+    "sha256": "4a8d4e1533096fda7cd57fb6d847e9548410e64686d34a4a9f76a47c1f30f1f8"
+  },
+  "laputa-initramfs.cpio.gz": {
+    "url": null,
+    "size": 1709,
+    "sha256": "10de9aefe5b20cb528cd5b579b50fdfcddfb75bb9db2597e663b24d771c063f9"
   }
 }

@@ -503,13 +503,14 @@
         "L-X86:CONSUMER/linux-isolation",
         "L-X86:CONSUMER/linux-cache",
         "L-X86:CONSUMER/linux-cleanup",
-        "L-X86:CONSUMER/asterinas-barrier",
-        "L-X86:CONSUMER/asterinas-trust",
-        "L-X86:CONSUMER/asterinas-restore",
-        "L-X86:CONSUMER/asterinas-isolation",
-        "L-X86:CONSUMER/asterinas-cache",
-        "L-X86:CONSUMER/asterinas-cleanup",
-        "L-X86:SEC/reap"
+        "L-X86:SEC/reap",
+        "L-X86:PROVENANCE/runtime",
+        "L-X86:PROVENANCE/exec-chain",
+        "L-X86:PROVENANCE/candidate",
+        "L-X86:PROVENANCE/wrong",
+        "L-X86:PROVENANCE/missing",
+        "L-X86:PROVENANCE/hung",
+        "L-X86:PROVENANCE/recognition"
       ],
       "interfaces": [
         "src/contracts",
@@ -530,14 +531,13 @@
       ],
       "cases": [
         "L-X86:ABI/crabc-runtime",
-        "L-X86:PROVENANCE/runtime",
         "L-X86:PROVENANCE/sysroot",
-        "L-X86:PROVENANCE/exec-chain",
-        "L-X86:PROVENANCE/candidate",
-        "L-X86:PROVENANCE/wrong",
-        "L-X86:PROVENANCE/missing",
-        "L-X86:PROVENANCE/hung",
-        "L-X86:PROVENANCE/recognition"
+        "L-X86:CONSUMER/asterinas-barrier",
+        "L-X86:CONSUMER/asterinas-trust",
+        "L-X86:CONSUMER/asterinas-restore",
+        "L-X86:CONSUMER/asterinas-isolation",
+        "L-X86:CONSUMER/asterinas-cache",
+        "L-X86:CONSUMER/asterinas-cleanup"
       ],
       "interfaces": [
         "src/contracts",

@@ -63,7 +63,7 @@ pure index(data: Bytes) -> Result[List[probe.Op]] {
     # The last slot of the table is as good as the first.
     virtio.descriptor(0, LAST_DESCRIPTOR, disk.header(0, 1), 16, flags: virtio.NEXT, next: 7)?,
     virtio.descriptor(0, 7, at(0), 512, flags: virtio.NEXT + virtio.DEVICE_WRITES, next: 3)?, @virtio.chain(0, 3, [status])?,
-    @virtio.offer(0, 3, LAST_DESCRIPTOR), virtio.notify(0, 0), virtio.done(0, 3), @disk.outcome(0, 1), virtio.entry(0, 3), probe.match_bytes(at(0), data[..512]),
+    @virtio.offer(0, 3, LAST_DESCRIPTOR), virtio.notify(0, 0), virtio.done(0, 3), @disk.outcome(0, 1), virtio.entry(0, 3), probe.check_zero(at(0), 512),
   ])
 }
 
