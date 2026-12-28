@@ -32,9 +32,13 @@ pure restore_serial(data: Bytes) -> Result[uart.Uart, Error] {
     transmit_pending: bytes.unpack_le(data, 1, offset: 4)? == 1, divisor: bytes.unpack_le(data, 2, offset: 5)?, input: data[7..]))
 }
 
+pure device_count(description: machine.Machine) -> Int {
+  description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
+}
+
 pure validate(description: machine.Machine) -> Result[Unit, Error] {
   let invalid = errors.VmmError.Invalid("snapshot machine")
-  let count = description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
+  let count = device_count(description)
   if count > layout.LAST_DEVICE_LINE - layout.FIRST_DEVICE_LINE + 1 or description.boot == null { return Err(invalid) }
   var ids: List[Str] = []
   for drive in description.drives {
@@ -77,10 +81,20 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
   validate(description)?
   let invalid = errors.VmmError.Invalid("snapshot device records")
   guard let digest = state.memory_digest else { return Err(errors.VmmError.Invalid("missing memory digest")) }
+  if !rx"^[a-f0-9]{64}$".matches(digest) { return Err(errors.VmmError.Invalid("memory digest")) }
   let records = state.devices
-  let count = description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
+  let count = device_count(description)
   if records.len() != count + 3 or records[0].id != "uart" or records[0].kind != "uart-v1" { return Err(invalid) }
   if records[1].id != "keyboard" or records[1].kind != "keyboard-v1" or !records[1].state.is_empty() { return Err(invalid) }
+  for index in range(description.drives.len()) {
+    let record = records[3 + index]
+    if record.id != description.drives[index].id or record.kind != models.BLOCK { return Err(invalid) }
+  }
+  for index in range(description.interfaces.len()) {
+    let record = records[3 + description.drives.len() + index]
+    if record.id != description.interfaces[index].id or record.kind != models.NET { return Err(invalid) }
+  }
+  if description.vsock != null and (records[-1].id != "vsock" or records[-1].kind != models.VSOCK) { return Err(invalid) }
   let port = restore_serial(records[0].state)?
   var vm = kvm.create()?
   var held: guest.Memory? = null
@@ -88,8 +102,10 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
   let attempt = try {
     for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
     capture.restore(vm, state)?
-    let ram = memory.restore(p"/dev/shm", files.memory, description.memory, expected: digest)?
+    memory.verify(files.memory, description.memory, digest)?
+    let ram = memory.restore(p"/dev/shm", files.memory, description.memory)?
     held = ram
+    if memory.fingerprint(ram)? != digest { Err(errors.VmmError.Invalid("changed snapshot memory"))? }
     let opening = devices.open_all(description)
     opened = opening.opened
     if let problem = opening.failure { Err(problem)? }
@@ -99,7 +115,6 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
     for index in range(opened.len()) {
       let slot = opened[index]
       let record = records[index + 3]
-      if record.id != slot.id or record.kind != models.kind(slot.model) { Err(invalid)? }
       let model = models.restore(slot.model, record.state, bus.queues(restored.connected, index), ram.ranges, bus.accepted(restored.connected, index))?
       slots += [board.Slot(id: slot.id, model:)]
     }

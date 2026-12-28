@@ -119,20 +119,25 @@ proc copy_into(file: FsFile, ram: guest.Memory) -> Result[Unit, Error] {
   Ok(())
 }
 
-proc private_copy(dir: Path, file: FsFile, size: Int, expected: Str?) -> Result[guest.Memory, Error] {
-  if file.size()? != size { return Err(errors.VmmError.Invalid("snapshot memory size")) }
-  if let value = expected {
-    if digest(file, size)?.hex() != value { return Err(errors.VmmError.Invalid("snapshot memory digest")) }
-  }
-  let ram = guest.allocate(dir, size)?
-  let copied = try {
-    copy_into(file, ram)?
-    if let value = expected {
-      if fingerprint(ram)? != value { Err(errors.VmmError.Invalid("changed snapshot memory"))? }
-    }
+## Refuses an incorrect image before allocating RAM. The caller also checks the private copy.
+export proc verify(path: Path, size: Int, expected: Str) -> Result[Unit, Error] {
+  let file = files.open(path)?
+  let checked = try {
+    if file.size()? != size { Err(errors.VmmError.Invalid("snapshot memory size"))? }
+    if digest(file, size)?.hex() != expected { Err(errors.VmmError.Invalid("snapshot memory digest"))? }
     ()
   }
-  if let Err(problem) = copied {
+  if let Err(cleanup) = file.close() {
+    if let Err(problem) = checked { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
+    return Err(cleanup)
+  }
+  checked
+}
+
+proc private_copy(dir: Path, file: FsFile, size: Int) -> Result[guest.Memory, Error] {
+  if file.size()? != size { return Err(errors.VmmError.Invalid("snapshot memory size")) }
+  let ram = guest.allocate(dir, size)?
+  if let Err(problem) = copy_into(file, ram) {
     if let Err(cleanup) = guest.release(ram) { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
     return Err(problem)
   }
@@ -140,10 +145,10 @@ proc private_copy(dir: Path, file: FsFile, size: Int, expected: Str?) -> Result[
 }
 
 ## RAM holding a private copy of a file: guest writes never reach the file.
-export proc restore(dir: Path, path: Path, size: Int, expected: Str? = null) -> Result[guest.Memory, Error] {
+export proc restore(dir: Path, path: Path, size: Int) -> Result[guest.Memory, Error] {
   if size <= 0 { return Err(errors.VmmError.Invalid("invalid memory size")) }
   let file = files.open(path)?
-  let copied = private_copy(dir, file, size, expected)
+  let copied = private_copy(dir, file, size)
   let closed = file.close()
   if let Err(problem) = copied {
     if let Err(cleanup) = closed { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }

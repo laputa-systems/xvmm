@@ -80,6 +80,7 @@ export proc require_compatible(vm: kvm.Vm, state: format.State) -> Result[Unit, 
     format.require_features(item.features, offered)?
     let count = bytes.unpack_le(item.msrs, 4)?
     if count <= 0 or count > MAX_MSRS { return Err(errors.VmmError.Invalid("MSR count")) }
+    if count != supported.len() { return Err(errors.VmmError.Unsupported("incomplete MSR set")) }
     if item.tsc_khz <= 0 or item.tsc_khz > 4294967295 { return Err(errors.VmmError.Invalid("TSC frequency")) }
     var seen: Map[Int] = {}
     for index in range(count) {
