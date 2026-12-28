@@ -25,7 +25,7 @@ proc copy(file: FsFile, ram: guest.Memory, address: Int, size: Int) {
 }
 
 proc load_disk(path: Path, ram: guest.Memory, kernel: image.Image) -> Result[tables.Disk] {
-  let file = fs.open_file(path)?
+  let file = fs.open_file(path, writable: false)?
   defer file.close()?
   let length = file.size()?
   let address = tables.disk_address(ram, kernel, length)?
@@ -33,11 +33,12 @@ proc load_disk(path: Path, ram: guest.Memory, kernel: image.Image) -> Result[tab
   Ok(tables.Disk(address:, length:))
 }
 
-## Loads the boot source; arguments is the complete kernel command line.
-export proc load(ram: guest.Memory, source: machine.BootSource, arguments: Str) -> Result[Start, Error] {
+## Loads the boot source of a machine; arguments is the complete kernel command line.
+export proc load(ram: guest.Memory, description: machine.Machine, arguments: Str) -> Result[Start, Error] {
+  guard let source = description.boot else { return Err(errors.VmmError.State("the boot source is missing")) }
   let line = bytes.from_text(arguments)
   return Err(errors.VmmError.Invalid("the kernel command line is too long")) if line.len() >= layout.COMMAND_LINE_MAX
-  let kernel = fs.open_file(source.kernel)?
+  let kernel = fs.open_file(source.kernel, writable: false)?
   defer kernel.close()?
   let loaded = image.load(kernel, ram)?
   let disk = if let path = source.initrd { load_disk(path, ram, loaded)? } else { null }

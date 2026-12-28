@@ -9,15 +9,15 @@ use contracts.machine
 use devices.irq.keyboard
 use devices.serial.uart
 use host.kvm
+use lifecycle.bus
 use lifecycle.devices
 use memory.guest
-use virtio.mmio.transport
 use virtio.queue.ring
 
 const RAM_DIRECTORY = p"/dev/shm"
 
-## A virtio device in its register window.
-export type Slot = {id: Str, model: devices.Model, transport: transport.Transport, line: Int}
+## A virtio device. Its index is its number on the bus.
+export type Slot = {id: Str, model: devices.Model}
 
 ## A machine with its processors, stopped or running.
 export type Board = {
@@ -27,26 +27,19 @@ export type Board = {
   uart: uart.Uart,
   keyboard: keyboard.Keyboard,
   slots: List[Slot],
+  bus: bus.Bus,
 }
 
 ## The board after one event. output is for the console.
 export type Turn = {board: Board, output: Bytes = b"", action: device.Action}
 
-pure slot(index: Int, opened: devices.Opened) -> Slot {
-  let model = opened.model
-  Slot(
-    id: opened.id, model:, line: layout.FIRST_DEVICE_LINE + index,
-    transport: transport.fresh(devices.type_number(model), devices.features(model), devices.queue_count(model)),
-  )
-}
-
 ## The complete kernel command line of a machine.
-export pure command_line(description: machine.Machine, slots: List[Slot]) -> Result[Str, Error] {
+export pure command_line(description: machine.Machine, device_count: Int) -> Result[Str, Error] {
   let given = if let source = description.boot { source.arguments } else { "" }
-  let bus = if description.pci { [] } else { ["pci=off"] }
+  let pci = if description.pci { [] } else { ["pci=off"] }
   let root = [root_argument(drive) for drive in description.drives |> where .root |> collect]
-  let windows = [f"virtio_mmio.device=4K@0x{(bytes.pack_be(address(index), 4)?).hex()}:{slots[index].line}" for index in range(slots.len())]
-  let words = [given, @bus, @root, @(if description.pci { [] } else { windows })]
+  let windows = [f"virtio_mmio.device=4K@0x{(bytes.pack_be(bus.window(index), 4)?).hex()}:{layout.FIRST_DEVICE_LINE + index}" for index in range(device_count)]
+  let words = [given, @pci, @root, @(if description.pci { [] } else { windows })]
   Ok((words |> where { . != "" } |> collect).join(" "))
 }
 
@@ -55,16 +48,12 @@ pure root_argument(drive: machine.Drive) -> Str {
   f"root={device} {if drive.read_only { "ro" } else { "rw" }}"
 }
 
-pure address(index: Int) -> Int { layout.MMIO_DEVICES + index * layout.MMIO_DEVICE_SIZE }
-
 ## Creates the machine up to its first instruction.
 export proc build(description: machine.Machine) -> Result[Board, Error] {
-  guard let source = description.boot else { return Err(errors.VmmError.State("the boot source is missing")) }
-  return Err(errors.VmmError.Unsupported("the PCI transport")) if description.pci
   let ram = guest.allocate(RAM_DIRECTORY, description.memory)?
-  let opened = devices.open_all(description)?
-  let slots = [slot(index, opened[index]) for index in range(opened.len())]
-  let start = load.load(ram, source, command_line(description, slots)?)?
+  let slots = [Slot(id: opened.id, model: opened.model) for opened in devices.open_all(description)?]
+  let connected = bus.fresh([slot.model for slot in slots], description.pci)?
+  let start = load.load(ram, description, command_line(description, slots.len())?)?
   var vm = kvm.create()?
   for index in range(ram.ranges.len()) {
     let range = ram.ranges[index]
@@ -72,7 +61,7 @@ export proc build(description: machine.Machine) -> Result[Board, Error] {
   }
   for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
   processor.configure(vm, start.entry, start.instruction)
-  Ok(Board(machine: description, vm:, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:))
+  Ok(Board(machine: description, vm:, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:, bus: connected))
 }
 
 pure same(board: Board) -> Turn { {board, output: b"", action: device.Continue} }
@@ -97,7 +86,7 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
     } else if port in [layout.KEYBOARD_PORT, layout.KEYBOARD_PORT + 4] and access.width == 1 {
       values += [keyboard.read(current.keyboard, port - layout.KEYBOARD_PORT)?.value]
     } else {
-      values += [bytes.zero(access.width)?]
+      values += [bus.read_port(current.bus, port, access.width)? ?? bytes.zero(access.width)?]
     }
   }
   kvm.reply_port(vcpu, access, bytes.concat(values))
@@ -105,6 +94,7 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
 }
 
 proc write_port(board: Board, access: kvm.PortAccess) -> Result[Turn] {
+  if let done = bus.write_port(board.bus, board.vm, access.port, access.data)? { return Ok(same(after_write(board, done)?)) }
   return Ok(same(board)) unless access.width == 1
   var turn = same(board)
   var output: List[Bytes] = []
@@ -120,59 +110,57 @@ proc write_port(board: Board, access: kvm.PortAccess) -> Result[Turn] {
   Ok({...turn, output: bytes.concat(output)})
 }
 
-pure with_slot(board: Board, index: Int, changed: Slot) -> Board {
-  {...board, slots: [if at == index { changed } else { board.slots[at] } for at in range(board.slots.len())]}
-}
-
-pure slot_index(board: Board, target: Int) -> Int? {
-  let index = (target - layout.MMIO_DEVICES) / layout.MMIO_DEVICE_SIZE
-  if target >= layout.MMIO_DEVICES and index < board.slots.len() { index } else { null }
+pure with_model(board: Board, index: Int, model: devices.Model) -> Board {
+  {...board, slots: [if at == index { {...board.slots[at], model} } else { board.slots[at] } for at in range(board.slots.len())]}
 }
 
 proc served(board: Board, index: Int, done: devices.Served) -> Result[Board] {
-  let before = board.slots[index]
-  let configured = {...before.transport, queues: done.queues}
-  if done.interrupt { kvm.pulse_line(board.vm, before.line) }
-  Ok(with_slot(board, index, {...before, model: done.model, transport: if done.interrupt { transport.interrupted(configured) } else { configured }}))
+  let connected = bus.interrupt(bus.with_queues(board.bus, index, done.queues), board.vm, index, done.interrupts)?
+  Ok({...with_model(board, index, done.model), bus: connected})
 }
 
 proc read_memory(board: Board, vcpu: kvm.Vcpu, access: kvm.MemoryAccess) -> Result[Turn] {
-  let value = if let index = slot_index(board, access.address) {
-    let slot = board.slots[index]
-    transport.read(slot.transport, devices.configuration(slot.model), access.address % layout.MMIO_DEVICE_SIZE, access.width)?
-  } else {
-    bytes.zero(access.width)?
-  }
-  kvm.reply_memory(vcpu, value)
-  Ok(same(board))
+  let done = bus.read(board.bus, [slot.model for slot in board.slots], access.address, access.width)?
+  kvm.reply_memory(vcpu, done.value)
+  Ok(same({...board, bus: done.bus}))
 }
 
-proc activate(board: Board, slot: Slot) -> Result[Slot] {
-  for queue in slot.transport.queues {
-    if queue.ready {
-      if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok({...slot, transport: transport.failed(slot.transport)}) }
+proc after_write(board: Board, done: bus.Written) -> Result[Board] {
+  let changed = {...board, bus: done.bus}
+  match done.event {
+    bus.Nothing => Ok(changed)
+    bus.Activate(index) => {
+      for queue in bus.queues(changed.bus, index) {
+        if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok({...changed, bus: bus.failed(changed.bus, index)}) } }
+      }
+      Ok(changed)
+    }
+    bus.Reset(index) => Ok(with_model(changed, index, devices.reset(board.slots[index].model)?))
+    bus.Notify(notified) => {
+      let index = notified.device
+      served(changed, index, devices.notify(board.slots[index].model, bus.queues(changed.bus, index), board.ram, notified.queue)?)
     }
   }
-  Ok(slot)
 }
 
 proc write_memory(board: Board, access: kvm.MemoryAccess) -> Result[Turn] {
-  guard let index = slot_index(board, access.address) else { return Ok(same(board)) }
-  let slot = board.slots[index]
-  let written = transport.write(slot.transport, access.address % layout.MMIO_DEVICE_SIZE, access.data)?
-  let changed = {...slot, transport: written.transport}
-  match written.event {
-    transport.Nothing => Ok(same(with_slot(board, index, changed)))
-    transport.Activate => Ok(same(with_slot(board, index, activate(board, changed)?)))
-    transport.Reset => Ok(same(with_slot(board, index, {...changed, model: devices.reset(slot.model)?})))
-    transport.Notify(queue) => Ok(same(served(with_slot(board, index, changed), index, devices.notify(slot.model, written.transport.queues, board.ram, queue)?)?))
-  }
+  Ok(same(after_write(board, bus.write(board.bus, board.vm, access.address, access.data)?)?))
 }
 
 ## Serves a device descriptor that became ready.
 export proc device_ready(board: Board, index: Int, fd: Int, events: List[Str]) -> Result[Turn, Error] {
-  let slot = board.slots[index]
-  Ok(same(served(board, index, devices.ready(slot.model, slot.transport.queues, board.ram, fd, events)?)?))
+  Ok(same(served(board, index, devices.ready(board.slots[index].model, bus.queues(board.bus, index), board.ram, fd, events)?)?))
+}
+
+## Lets a drive continue on another host file and tells the guest.
+export proc replace_drive(board: Board, id: Str, path: Path) -> Result[Board, Error] {
+  for index in range(board.slots.len()) {
+    if board.slots[index].id == id {
+      let changed = with_model(board, index, devices.replace_file(board.slots[index].model, path)?)
+      return Ok({...changed, bus: bus.reconfigure(board.bus, board.vm, index)?})
+    }
+  }
+  Err(errors.VmmError.Invalid(f"no drive {id}"))
 }
 
 ## Handles the exit of a stopped processor, if it has one.

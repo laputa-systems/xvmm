@@ -14,8 +14,8 @@ export const QUEUES = 2
 ## An open interface. received holds a frame the guest has no buffer for yet.
 export type Nic = {interface: machine.NetworkInterface, tap: Int, received: Bytes = b""}
 
-## The device after serving its queues.
-export type Served = {device: Nic, queues: List[ring.Queue], interrupt: Bool}
+## The device after serving its queues, and the queues whose driver wants an interrupt.
+export type Served = {device: Nic, queues: List[ring.Queue], interrupts: List[Int]}
 
 ## Opens the host side of the device. Nothing the guest does can open more.
 export proc open(_configuration: machine.NetworkInterface) -> Result[Nic, Error] {

@@ -5,10 +5,9 @@ use contracts.errors
 ## The default API socket.
 export const SOCKET = p"/run/firecracker.socket"
 
-const LEVELS = ["off", "error", "warning", "info", "debug", "trace"]
 const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level"]
 
-## What the operator asked for.
+## What the operator asked for. message is text to print instead of starting.
 export type Options = {
   socket: Path? = SOCKET,
   id: Str = "anonymous-instance",
@@ -16,7 +15,7 @@ export type Options = {
   pci: Bool = false,
   log: Path? = null,
   level: Str = "Info",
-  version: Bool = false,
+  message: Str? = null,
 }
 
 ## Reads the arguments after the program name.
@@ -39,10 +38,7 @@ export pure parse(words: List[Str]) -> Result[Options, Error] {
         "--id" => { options = {...options, id: value} }
         "--config-file" => { options = {...options, configuration: fp"{value}"} }
         "--log-path" => { options = {...options, log: fp"{value}"} }
-        "--level" => {
-          return Err(errors.VmmError.Invalid(f"log level {value}")) unless value.lower() in LEVELS
-          options = {...options, level: value}
-        }
+        "--level" => { options = {...options, level: value} }
         else => { return Err(errors.VmmError.Unsupported(f"argument {word}")) }
       }
     }

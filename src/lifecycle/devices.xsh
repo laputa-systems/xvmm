@@ -13,8 +13,8 @@ use virtio.queue.ring
 ## A device model.
 export enum Model { Block(block.Block), Net(nic.Nic), Vsock(vsock.Vsock) }
 
-## A model after it served its queues.
-export type Served = {model: Model, queues: List[ring.Queue], interrupt: Bool}
+## A model after it served its queues, and the queues whose driver wants an interrupt.
+export type Served = {model: Model, queues: List[ring.Queue], interrupts: List[Int]}
 
 ## A model with its name in the machine description.
 export type Opened = {id: Str, model: Model}
@@ -57,9 +57,9 @@ export pure configuration(model: Model) -> Bytes {
 ## Serves a queue the driver notified.
 export proc notify(model: Model, queues: List[ring.Queue], ram: guest.Memory, index: Int) -> Result[Served, Error] {
   match model {
-    Block(it) => { let done = block.notify(it, queues, ram, index)?; Ok(Served(model: Block(done.device), queues: done.queues, interrupt: done.interrupt)) }
-    Net(it) => { let done = nic.notify(it, queues, ram, index)?; Ok(Served(model: Net(done.device), queues: done.queues, interrupt: done.interrupt)) }
-    Vsock(it) => { let done = vsock.notify(it, queues, ram, index)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupt: done.interrupt)) }
+    Block(it) => { let done = block.notify(it, queues, ram, index)?; Ok(Served(model: Block(done.device), queues: done.queues, interrupts: done.interrupts)) }
+    Net(it) => { let done = nic.notify(it, queues, ram, index)?; Ok(Served(model: Net(done.device), queues: done.queues, interrupts: done.interrupts)) }
+    Vsock(it) => { let done = vsock.notify(it, queues, ram, index)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupts: done.interrupts)) }
   }
 }
 
@@ -71,15 +71,27 @@ export pure interests(model: Model, queues: List[ring.Queue]) -> List[device.Int
 ## Serves a host descriptor that became ready.
 export proc ready(model: Model, queues: List[ring.Queue], ram: guest.Memory, fd: Int, events: List[Str]) -> Result[Served, Error] {
   match model {
-    Block(it) => { let done = block.ready(it, queues, ram, fd, events)?; Ok(Served(model: Block(done.device), queues: done.queues, interrupt: done.interrupt)) }
-    Net(it) => { let done = nic.ready(it, queues, ram, fd, events)?; Ok(Served(model: Net(done.device), queues: done.queues, interrupt: done.interrupt)) }
-    Vsock(it) => { let done = vsock.ready(it, queues, ram, fd, events)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupt: done.interrupt)) }
+    Block(it) => { let done = block.ready(it, queues, ram, fd, events)?; Ok(Served(model: Block(done.device), queues: done.queues, interrupts: done.interrupts)) }
+    Net(it) => { let done = nic.ready(it, queues, ram, fd, events)?; Ok(Served(model: Net(done.device), queues: done.queues, interrupts: done.interrupts)) }
+    Vsock(it) => { let done = vsock.ready(it, queues, ram, fd, events)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupts: done.interrupts)) }
   }
 }
 
 ## Returns the model as opened.
 export proc reset(model: Model) -> Result[Model, Error] {
   match model { Block(it) => Ok(Block(block.reset(it)?)), Net(it) => Ok(Net(nic.reset(it)?)), Vsock(it) => Ok(Vsock(vsock.reset(it)?)) }
+}
+
+## Opens another host file behind a drive and releases the old one.
+export proc replace_file(model: Model, path: Path) -> Result[Model, Error] {
+  match model {
+    Block(it) => {
+      let opened = block.open({...it.drive, path})?
+      block.close(it)
+      Ok(Block(opened))
+    }
+    else => Err(errors.VmmError.Invalid("the device is not a drive"))
+  }
 }
 
 ## Releases the host side of the model.

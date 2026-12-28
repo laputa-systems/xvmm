@@ -19,12 +19,15 @@ export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pa
 ## A drive whose host file a running guest continues on.
 export type DriveChange = {id: Str, path: Path}
 
+## PUT /logger. Null leaves that part as it is.
+export type LogChange = {path: Path?, level: Str?}
+
 ## Work only the event loop can do.
 export enum Effect {
   Start,
   Pause,
   Resume,
-  CtrlAltDel,
+  ChangeLog(LogChange),
   Create(SnapshotFiles),
   Load(LoadFiles),
   ReplaceDrive(DriveChange),
@@ -36,8 +39,9 @@ export enum Decision { Reply(http.Response), Perform(Effect) }
 ## The control state after a request and what to do now.
 export type Handled = {control: Control, decision: Decision}
 
-## The control state after an effect and the answer to its request.
-export type Completed = {control: Control, response: http.Response}
+## The control state after an effect and the answer to its request. ends stops
+## the monitor with status 1 once the answer is sent.
+export type Completed = {control: Control, response: http.Response, ends: Bool = false}
 
 ## Decides one request.
 export pure handle(_control: Control, _request: http.Request) -> Result[Handled, Error] {

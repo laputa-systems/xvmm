@@ -9,29 +9,38 @@ use contracts.errors
 use devices.serial.uart
 use host.kvm
 use lifecycle.board
+use lifecycle.bus
 use lifecycle.devices
+use lifecycle.log
 use snapshot.control.control
 
 const CONSOLE = 0
+const REBOOTED = 0
+const FAILED = 1
 
 ## The monitor between two events.
-export type Monitor = {control: routes.Control, server: server.Server?, board: board.Board?, console: Bool}
+export type Monitor = {control: routes.Control, server: server.Server?, board: board.Board?, log: log.Log, console: Bool}
 
 type Wait = {fd: Int, events: List[Str]}
 
-type Turned = {monitor: Monitor, action: device.Action}
+type Turned = {monitor: Monitor, status: Int? = null}
 
 proc emit(monitor: Monitor, turn: board.Turn) -> Result[Turned] {
   if !turn.output.is_empty() {
     io.write_stdout_bytes(turn.output)
     io.flush_stdout()
   }
-  Ok(Turned(monitor: {...monitor, board: turn.board}, action: turn.action))
+  let status = match turn.action { device.Continue => null, device.Reset => REBOOTED, device.Shutdown => FAILED }
+  Ok(Turned(monitor: {...monitor, board: turn.board}, status:))
 }
 
-pure same(monitor: Monitor) -> Turned { Turned(monitor:, action: device.Continue) }
+pure same(monitor: Monitor) -> Turned { Turned(monitor:) }
 
 pure running(monitor: Monitor) -> Bool { monitor.control.phase == routes.Running }
+
+pure interests(machine: board.Board, index: Int) -> List[device.Interest] {
+  devices.interests(machine.slots[index].model, bus.queues(machine.bus, index))
+}
 
 proc waits(monitor: Monitor) -> Result[List[Wait]] {
   var entries: List[Wait] = []
@@ -43,7 +52,7 @@ proc waits(monitor: Monitor) -> Result[List[Wait]] {
         entries += [{fd: vcpu.exited, events: ["readable"]}]
       }
       if monitor.console and uart.room(machine.uart) > 0 { entries += [{fd: CONSOLE, events: ["readable"]}] }
-      for slot in machine.slots { entries += devices.interests(slot.model, slot.transport.queues) }
+      for index in range(machine.slots.len()) { entries += interests(machine, index) }
     }
   }
   Ok(entries)
@@ -57,8 +66,7 @@ proc console_ready(monitor: Monitor, machine: board.Board) -> Result[Turned] {
 
 proc device_ready(monitor: Monitor, machine: board.Board, entry: Wait) -> Result[Turned] {
   for index in range(machine.slots.len()) {
-    let slot = machine.slots[index]
-    for interest in devices.interests(slot.model, slot.transport.queues) {
+    for interest in interests(machine, index) {
       if interest.fd == entry.fd { return emit(monitor, board.device_ready(machine, index, entry.fd, entry.events)?) }
     }
   }
@@ -76,28 +84,31 @@ proc board_ready(monitor: Monitor, machine: board.Board, entry: Wait) -> Result[
 proc api_ready(monitor: Monitor, api: server.Server, entry: Wait) -> Result[Turned] {
   let polled = server.ready(api, entry.fd)?
   var turned = same({...monitor, server: polled.server})
-  for pending in polled.requests { turned = serve(turned.monitor, pending)? }
+  for pending in polled.requests { if turned.status == null { turned = serve(turned.monitor, pending)? } }
   Ok(turned)
 }
 
 proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
   let handled = routes.handle(monitor.control, pending.request)?
+  let before = {...monitor, control: handled.control}
   match handled.decision {
-    routes.Reply(response) => {
-      Ok(same({...monitor, control: handled.control, server: answer(monitor, pending.fd, response)?}))
-    }
+    routes.Reply(response) => Ok(same(answer(before, pending, response)?))
     routes.Perform(effect) => {
-      let outcome = perform({...monitor, control: handled.control}, effect)
-      let after = outcome ?? {...monitor, control: handled.control}
+      let outcome = perform(before, effect)
+      let after = outcome ?? before
       let failure = match outcome { Ok(_) => null, Err(problem) => problem.message }
       let completed = routes.completed(after.control, effect, failure)?
-      Ok(same({...after, control: completed.control, server: answer(after, pending.fd, completed.response)?}))
+      let answered = answer({...after, control: completed.control}, pending, completed.response)?
+      Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
     }
   }
 }
 
-proc answer(monitor: Monitor, fd: Int, response: http.Response) -> Result[server.Server?] {
-  if let api = monitor.server { Ok(server.answer(api, fd, response)?) } else { Ok(null) }
+proc answer(monitor: Monitor, pending: server.Pending, response: http.Response) -> Result[Monitor] {
+  let severity = if response.status >= 400 { log.Failure } else { log.Notice }
+  log.record(monitor.log, severity, f"{pending.request.method} {pending.request.path}: {response.status}")
+  guard let api = monitor.server else { return Ok(monitor) }
+  Ok({...monitor, server: server.answer(api, pending.fd, response)?})
 }
 
 ## Stops every processor with no exit left to handle.
@@ -127,8 +138,11 @@ export proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, 
       let machine = control.load(files)?
       Ok({...monitor, board: machine, control: {...monitor.control, machine: machine.machine}})
     }
-    routes.ReplaceDrive(_) => Err(errors.VmmError.Unsupported("replacing a drive"))
-    routes.CtrlAltDel => Err(errors.VmmError.Unsupported("SendCtrlAltDel"))
+    routes.ReplaceDrive(change) => {
+      guard let machine = monitor.board else { return Err(errors.VmmError.State("the machine has not started")) }
+      Ok({...monitor, board: board.replace_drive(machine, change.id, change.path)?})
+    }
+    routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level)?})
   }
 }
 
@@ -140,20 +154,22 @@ proc turn(monitor: Monitor, entry: Wait) -> Result[Turned] {
   board_ready(monitor, machine, entry)
 }
 
-## Serves events until the guest ends the machine.
-export proc serve_events(start: Monitor) -> Result[Unit, Error] {
+## Serves events until the machine ends and returns the exit status.
+export proc serve_events(start: Monitor) -> Result[Int, Error] {
   var monitor = start
   defer close(monitor)?
   while true {
     for entry in unix.poll_fds(waits(monitor)?)? {
       let turned = turn(monitor, entry)?
       monitor = turned.monitor
-      if turned.action != device.Continue { return Ok() }
+      if let status = turned.status { return Ok(status) }
     }
   }
+  Ok(FAILED)
 }
 
 proc close(monitor: Monitor) {
   if let machine = monitor.board { board.destroy(machine) }
   if let api = monitor.server { server.close(api) }
+  log.close(monitor.log)
 }
