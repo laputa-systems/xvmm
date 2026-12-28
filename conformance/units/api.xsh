@@ -46,6 +46,7 @@ const START = "{\"action_type\":\"InstanceStart\"}"
 const PAUSED = "{\"state\":\"Paused\"}"
 const RESUMED = "{\"state\":\"Resumed\"}"
 const FILES = "{\"snapshot_path\":\"state\",\"mem_file_path\":\"memory\"}"
+const BACKEND = "{\"snapshot_path\":\"state\",\"mem_backend\":{\"backend_type\":\"File\",\"backend_path\":\"memory\"}}"
 const SETTINGS = "{\"vcpu_count\":2,\"mem_size_mib\":256}"
 const BOOT = "{\"kernel_image_path\":\"kernel\",\"boot_args\":\"quiet\"}"
 
@@ -71,17 +72,20 @@ proc state() {
   p"next".write("next")
   let drive = "{\"drive_id\":\"a\",\"path_on_host\":\"disk\",\"is_root_device\":false,\"is_read_only\":true}"
   let end = follow([
-    change("/vm", PAUSED), put("/snapshot/create", FILES), put("/machine-config", SETTINGS), put("/boot-source", BOOT),
+    change("/vm", PAUSED), put("/snapshot/create", FILES), put("/machine-config", SETTINGS), change("/machine-config", "{\"mem_size_mib\":128}"),
+    change("/machine-config", "{\"vcpu_count\":3,\"track_dirty_pages\":true}"), change("/machine-config", "{}"), put("/boot-source", BOOT),
+    put("/network-interfaces/net", "{\"iface_id\":\"net\",\"host_dev_name\":\"tap0\"}"), put("/vsock", "{\"guest_cid\":3,\"uds_path\":\"v.sock\"}"),
     put("/boot-source", BOOT.replace("kernel\"", with: "absent\"")), put("/drives/a", drive), put("/drives/b", drive), put("/drives/a", drive.replace("disk", with: "absent")),
     put("/actions", START, failure: "no host memory"), put("/actions", START), put("/actions", START), put("/machine-config", SETTINGS), put("/boot-source", BOOT), put("/drives/a", drive),
     put("/snapshot/create", FILES), put("/snapshot/load", FILES), change("/vm", PAUSED), change("/vm", PAUSED), put("/snapshot/create", FILES, failure: "no space"),
-    put("/snapshot/create", FILES), change("/drives/a", "{\"drive_id\":\"a\",\"path_on_host\":\"next\"}"), change("/drives/none", "{\"drive_id\":\"none\",\"path_on_host\":\"next\"}"),
+    put("/snapshot/create", FILES), put("/snapshot/create", FILES.replace("}", with: ",\"snapshot_type\":\"Diff\"}")), change("/drives/a", "{\"drive_id\":\"a\",\"path_on_host\":\"next\"}"), change("/drives/none", "{\"drive_id\":\"none\",\"path_on_host\":\"next\"}"),
     change("/vm", RESUMED), change("/vm", RESUMED), put("/nothing", "{}"),
   ])?
-  print f"{end.machine.vcpus} processors, {end.machine.memory} bytes, {end.machine.drives.len()} drive"
+  print f"{end.machine.vcpus} processors, {end.machine.memory} bytes, {end.machine.drives.len()} drive, {end.machine.interfaces.len()} interface, vsock {end.machine.vsock != null}"
   print "restores"
   let _ = follow([put("/snapshot/load", FILES), change("/vm", RESUMED)])?
   let _ = follow([put("/snapshot/load", FILES.replace("}", with: ",\"resume_vm\":true}"))])?
+  let _ = follow([put("/snapshot/load", BACKEND)])?
   let _ = follow([put("/snapshot/load", "{}"), put("/snapshot/load", FILES, failure: "not a snapshot")])?
 }
 

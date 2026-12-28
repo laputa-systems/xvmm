@@ -27,7 +27,8 @@ export pure interests(server: Server) -> List[device.Interest] {
   [{fd: server.listener, events: ["readable"]}, @[{fd: connection.fd, events: ["readable"]} for connection in server.connections]]
 }
 
-## Accepts a client or reads from one.
+## Accepts a client or reads from one. A client for whom no descriptor is left is
+## turned away, and the server goes on.
 export proc ready(_server: Server, _fd: Int) -> Result[Polled, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }

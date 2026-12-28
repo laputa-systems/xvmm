@@ -293,7 +293,11 @@ proc crash(kit: guest.Kit) -> Result[Str] {
       if published[0] and published[1] { yield @unloadable(kit, delay)? }
     }
   }
-  Ok([@lines?, if torn.is_empty() { "whole or absent" } else { "torn" }, f"first snapshot unchanged {hash.sha256(kit.dir / "memory")? == memory}", capture.resume(kit)?].join("\n"))
+  # Without a stop the same request publishes both.
+  let running = guest.serve(kit)?
+  let last = session.play(running, [guest.restore(), guest.snapshot(state: "state2", memory: "memory2")])
+  session.close(running)
+  Ok([@lines?, @last?, @unloadable(kit, 0)?, if torn.is_empty() { "whole or absent" } else { "torn" }, f"first snapshot unchanged {hash.sha256(kit.dir / "memory")? == memory}", capture.resume(kit)?].join("\n"))
 }
 
 proc unloadable(kit: guest.Kit, delay: Int) -> Result[List[Str]] {
