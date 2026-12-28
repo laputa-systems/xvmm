@@ -19,9 +19,11 @@ export type NetworkInterface = {id: Str, tap: Str, mac: Bytes?}
 ## A vsock device and the Unix socket that host programs connect to.
 export type Vsock = {guest_cid: Int, path: Path}
 
-## memory is in bytes.
+## memory is in bytes. smt is only reported back: a guest never sees
+## threads that share a core.
 export type Machine = {
   vcpus: Int = 1,
+  smt: Bool = false,
   memory: Int = 134217728,
   track_dirty_pages: Bool = false,
   boot: BootSource? = null,

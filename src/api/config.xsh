@@ -1,5 +1,7 @@
 ##! The machine description, as request bodies and as one configuration file.
-##! Both use the field names and defaults of Firecracker's API.
+##! Both use the field names and defaults of Firecracker's API. A field outside
+##! the profile is Unsupported, unless it is null or spells out Firecracker's
+##! default: that asks for nothing.
 
 use contracts.errors
 use contracts.machine

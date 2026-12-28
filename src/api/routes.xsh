@@ -13,7 +13,7 @@ export type Control = {id: Str, phase: Phase, machine: machine.Machine}
 ## PUT /snapshot/create.
 export type SnapshotFiles = {state: Path, memory: Path, differential: Bool}
 
-## PUT /snapshot/load.
+## PUT /snapshot/load. memory is a file; another kind of backend is Unsupported.
 export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pages: Bool}
 
 ## A drive whose host file a running guest continues on.
