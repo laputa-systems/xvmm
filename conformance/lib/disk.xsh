@@ -10,7 +10,6 @@ export const READ = 0
 export const WRITE = 1
 ## Makes earlier writes durable.
 export const FLUSH = 4
-
 ## Asks for the name of the disk.
 export const IDENTIFY = 8
 

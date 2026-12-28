@@ -32,7 +32,8 @@ export type Machine = {
 
 const PROBE_SCRIPT = 32768
 const QUIET = ["--level", "Error"]
-const CONSOLE_WAIT = 30000
+## How long a machine may run, in milliseconds.
+export const CONSOLE_WAIT = 30000
 const VSOCK = "{\"guest_cid\":3,\"uds_path\":\"v.sock\"}"
 
 ## Writes the probe image that runs the operations.
@@ -147,9 +148,9 @@ export proc finish(running: session.Session, ms = CONSOLE_WAIT) -> Result[Str, E
 }
 
 ## Runs operations on a machine and returns the report.
-export proc play(kit: Kit, operations: List[probe.Op], machine: Machine = Machine(), protocol = Pvh) -> Result[Str, Error] {
+export proc play(kit: Kit, operations: List[probe.Op], machine: Machine = Machine(), protocol = Pvh, ms = CONSOLE_WAIT) -> Result[Str, Error] {
   prepare(kit, operations, protocol:)
-  finish(start(kit, machine)?)
+  finish(start(kit, machine)?, ms:)
 }
 
 ## How a monitor ends that must not start its machine.

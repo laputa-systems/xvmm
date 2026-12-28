@@ -13,9 +13,12 @@ pure at(index: Int) -> Int { virtio.DATA + index * 65536 }
 
 pure read(sector: Int, address = virtio.DATA, length = 512) -> disk.Request { disk.Request(kind: disk.READ, sector:, address:, length:) }
 
-proc play_with(kit: guest.Kit, operations: List[probe.Op], data: Bytes) -> Result[Str] {
+# Passing 65536 requests through a queue takes a while on a busy host.
+const WRAP_WAIT = 120000
+
+proc play_with(kit: guest.Kit, operations: List[probe.Op], data: Bytes, ms: Int = guest.CONSOLE_WAIT) -> Result[Str] {
   (kit.dir / "disk").write(data)
-  guest.play(kit, operations, machine: disk.machine())
+  guest.play(kit, operations, machine: disk.machine(), ms:)
 }
 
 # Offers a chain the driver must not build and reports what the device made of it.
@@ -94,8 +97,7 @@ pure available_wrap(data: Bytes) -> Result[List[probe.Op]] {
 
 # The 16-bit indexes pass zero after 65536 requests, 256 in each round.
 pure used_wrap(data: Bytes) -> Result[List[probe.Op]] {
-  let identify = disk.Request(kind: disk.IDENTIFY, length: 20)
-  let prepared = collect { for count in range(1, 6) { yield @disk.queue(0, count, identify)? } }
+  let prepared = collect { for count in range(1, 6) { yield @disk.queue(0, count, disk.Request(kind: disk.IDENTIFY, length: 20))? } }
   let setup = [
     @virtio.start(0, size: LARGEST), @prepared, probe.write(virtio.available(0) + 2, 0, width: 2),
     @[probe.write(virtio.available(0) + 4 + 2 * entry, disk.slot(entry % 5 + 1), width: 2) for entry in range(LARGEST)],
@@ -103,7 +105,7 @@ pure used_wrap(data: Bytes) -> Result[List[probe.Op]] {
   let first = setup.len()
   Ok([
     @setup, probe.add(virtio.available(0), amount: LARGEST * 65536), probe.write(virtio.available(0) + 4, 0, width: 2),
-    virtio.notify(0, 0), probe.wait_same(virtio.available(0) + 2, virtio.used(0) + 2, ms: 10000),
+    virtio.notify(0, 0), probe.wait_same(virtio.available(0) + 2, virtio.used(0) + 2, ms: WRAP_WAIT),
     probe.repeat(first, 255), probe.dump(virtio.used(0), 4),
     @disk.all([read(4), read(9, address: at(1))])?, probe.match_bytes(at(0), data[2048..2560]), probe.match_bytes(at(1), data[4608..5120]),
   ])
@@ -182,5 +184,5 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "malformed" => malformed(data)?
     else => { fail f"no case VQ/{name}" }
   }
-  play_with(kit, operations, data)
+  play_with(kit, operations, data, ms: if name == "used-wrap" { WRAP_WAIT } else { guest.CONSOLE_WAIT })
 }
