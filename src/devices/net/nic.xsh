@@ -27,8 +27,19 @@ export proc open(configuration: machine.NetworkInterface) -> Result[Nic, Error] 
   let socket = linux.socket(constants.AF_INET, constants.SOCK_DGRAM)?
   let request = bytes.concat([name, bytes.zero(16 - name.len())?, bytes.zero(24)?])
   let present = linux.ioctl(socket, constants.SIOCGIFINDEX, request, 40)
-  unix.close_fd(socket)
-  if let Err(problem) = present { return Err(problem) }
+  let missing = match present {
+    Ok(value) => match unix.close_fd(socket) {
+      Ok(_) => null
+      Err(problem) => problem
+    }
+    Err(problem) => {
+      if let Err(cleanup) = unix.close_fd(socket) {
+        return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem)
+      }
+      problem
+    }
+  }
+  if let problem = missing { return Err(problem) }
   let fd = unix.open_fd(p"/dev/net/tun", write: true, nonblock: true)?
   let attempt = try {
     let request = bytes.concat([name, bytes.zero(16 - name.len())?, bytes.pack_le(20482, 2)?, bytes.zero(22)?])
@@ -36,7 +47,12 @@ export proc open(configuration: machine.NetworkInterface) -> Result[Nic, Error] 
     let _ = linux.ioctl(fd, constants.TUNSETIFF, request, 0)?
     let _ = linux.ioctl(fd, constants.TUNSETVNETHDRSZ, bytes.pack_le(12, 4)?, 0)?
   }
-  if let Err(problem) = attempt { let _ = unix.close_fd(fd); return Err(problem) }
+  if let Err(problem) = attempt {
+    if let Err(cleanup) = unix.close_fd(fd) {
+      return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem)
+    }
+    return Err(problem)
+  }
   Ok(Nic(interface: configuration, tap: fd))
 }
 

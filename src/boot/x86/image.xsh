@@ -41,7 +41,9 @@ export pure pvh_entry(notes: Bytes) -> Result[Int?, Error] {
     return Err(invalid("truncated note")) if value_at + value_size > notes.len()
     if bytes.unpack_le(notes, 4, offset: at + 8)? == PVH_NOTE and notes[at + 12..at + 12 + name_size] == b"Xen\x00" {
       return Err(invalid("PVH entry size")) unless value_size in [4, 8]
-      return Ok(bytes.unpack_le(notes, value_size, offset: value_at)?)
+      let entry = bytes.unpack_le(notes, value_size, offset: value_at)?
+      return Err(invalid("PVH entry point")) if entry < 0
+      return Ok(entry)
     }
     at = next
   }
@@ -79,5 +81,7 @@ export proc load(file: FsFile, ram: guest.Memory) -> Result[Image, Error] {
     }
   }
   return Err(invalid("no loadable segment")) if end == 0
-  Ok(Image(entry: bytes.unpack_le(head, 8, offset: 24)?, pvh_entry: pvh, end:))
+  let entry = bytes.unpack_le(head, 8, offset: 24)?
+  return Err(invalid("entry point")) if entry < 0
+  Ok(Image(entry:, pvh_entry: pvh, end:))
 }

@@ -65,13 +65,24 @@ export proc create(device: Path = p"/dev/kvm") -> Result[Vm, Error] {
   let fd = match made {
     Ok(fd) => fd
     Err(failure) => {
-      unix.close_fd(kvm)
-      return Err(failure)
+      var cleanup: List[Error] = []
+      if let Err(problem) = unix.close_fd(kvm) { cleanup += [problem] }
+      if cleanup.is_empty() { return Err(failure) }
+      return Err(errors.VmmError.Host(errors.combined(failure, cleanup)), cause: failure)
     }
   }
-  command(fd, c.KVM_SET_TSS_ADDR, bytes.pack_le(layout.TSS, 4)?)
-  command(fd, c.KVM_CREATE_IRQCHIP, b"")
-  command(fd, c.KVM_CREATE_PIT2, bytes.concat([bytes.pack_le(PIT_SPEAKER_DUMMY, 4)?, bytes.zero(60)?]))
+  let setup = try {
+    command(fd, c.KVM_SET_TSS_ADDR, bytes.pack_le(layout.TSS, 4)?)?
+    command(fd, c.KVM_CREATE_IRQCHIP, b"")?
+    command(fd, c.KVM_CREATE_PIT2, bytes.concat([bytes.pack_le(PIT_SPEAKER_DUMMY, 4)?, bytes.zero(60)?]))?
+  }
+  if let Err(failure) = setup {
+    var cleanup: List[Error] = []
+    if let Err(problem) = unix.close_fd(fd) { cleanup += [problem] }
+    if let Err(problem) = unix.close_fd(kvm) { cleanup += [problem] }
+    if cleanup.is_empty() { return Err(failure) }
+    return Err(errors.VmmError.Host(errors.combined(failure, cleanup)), cause: failure)
+  }
   Ok(Vm(kvm:, fd:, vcpus: []))
 }
 
@@ -79,8 +90,26 @@ export proc create(device: Path = p"/dev/kvm") -> Result[Vm, Error] {
 export proc add_vcpu(vm: Vm) -> Result[Vm, Error] {
   let id = vm.vcpus.len()
   let fd = query(vm.fd, linux.net_constants().KVM_CREATE_VCPU, bytes.pack_le(id, 4)?)?
-  let page = linux.kvm_map_vcpu(vm.kvm, fd)?
-  Ok({...vm, vcpus: [@vm.vcpus, Vcpu(id:, fd:, page:, exited: linux.kvm_exit_fd(page)?)]})
+  let page = match linux.kvm_map_vcpu(vm.kvm, fd) {
+    Ok(page) => page
+    Err(failure) => {
+      var cleanup: List[Error] = []
+      if let Err(problem) = unix.close_fd(fd) { cleanup += [problem] }
+      if cleanup.is_empty() { return Err(failure) }
+      return Err(errors.VmmError.Host(errors.combined(failure, cleanup)), cause: failure)
+    }
+  }
+  let exited = match linux.kvm_exit_fd(page) {
+    Ok(exited) => exited
+    Err(failure) => {
+      var cleanup: List[Error] = []
+      if let Err(problem) = page.close() { cleanup += [problem] }
+      if let Err(problem) = unix.close_fd(fd) { cleanup += [problem] }
+      if cleanup.is_empty() { return Err(failure) }
+      return Err(errors.VmmError.Host(errors.combined(failure, cleanup)), cause: failure)
+    }
+  }
+  Ok({...vm, vcpus: [@vm.vcpus, Vcpu(id:, fd:, page:, exited:)]})
 }
 
 ## Makes a range of host memory guest memory. Length 0 removes the slot.
@@ -239,13 +268,18 @@ export proc stop(vm: Vm) -> Result[Bool, Error] {
   Ok(complete)
 }
 
-## Releases the VM. Closing a run page stops its processor.
+## Releases the VM. Closing a run page stops its processor. Every run page and
+## descriptor is released; any failure is returned, the first as cause.
 export proc destroy(vm: Vm) -> Result[Unit, Error] {
+  var cleanup: List[Error] = []
   for vcpu in vm.vcpus {
-    vcpu.page.close()
-    unix.close_fd(vcpu.exited)
-    unix.close_fd(vcpu.fd)
+    if let Err(problem) = vcpu.page.close() { cleanup += [problem] }
+    if let Err(problem) = unix.close_fd(vcpu.exited) { cleanup += [problem] }
+    if let Err(problem) = unix.close_fd(vcpu.fd) { cleanup += [problem] }
   }
-  unix.close_fd(vm.fd)
-  unix.close_fd(vm.kvm)
+  if let Err(problem) = unix.close_fd(vm.fd) { cleanup += [problem] }
+  if let Err(problem) = unix.close_fd(vm.kvm) { cleanup += [problem] }
+  if cleanup.is_empty() { return Ok(()) }
+  if cleanup.len() == 1 { return Err(cleanup[0]) }
+  Err(errors.VmmError.Host(errors.combined(cleanup[0], cleanup[1..])), cause: cleanup[0])
 }

@@ -35,9 +35,9 @@ export type Polled = {server: Server, requests: List[Pending]}
 
 type Delivery = {connection: Connection, alive: Bool}
 
-proc drop(server: Server, fd: Int) -> Server {
-  let _ = unix.close_fd(fd)
-  {...server, connections: [connection for connection in server.connections if connection.fd != fd]}
+proc drop(server: Server, fd: Int) -> Result[Server, Error] {
+  unix.close_fd(fd)?
+  Ok({...server, connections: [connection for connection in server.connections if connection.fd != fd]})
 }
 
 proc update_connection(server: Server, connection: Connection) -> Server {
@@ -74,9 +74,9 @@ proc enqueue(connection: Connection, response: http.Response) -> Result[Connecti
 
 proc settle(server: Server, connection: Connection) -> Result[Server, Error] {
   let flushed = flush(connection)
-  if !flushed.alive { return Ok(drop(server, connection.fd)) }
+  if !flushed.alive { return drop(server, connection.fd) }
   if flushed.connection.close_after and flushed.connection.outgoing.is_empty() {
-    return Ok(drop(server, connection.fd))
+    return drop(server, connection.fd)
   }
   Ok(update_connection(server, flushed.connection))
 }
@@ -89,9 +89,11 @@ export proc open(path: Path, limit: Int) -> Result[Server, Error] {
   let spare = match unix.duplicate_fd(listener) {
     Ok(fd) => fd
     Err(problem) => {
-      let _ = unix.close_fd(listener)
-      let _ = path.remove()
-      return Err(problem)
+      var cleanup: List[Error] = []
+      if let Err(failure) = unix.close_fd(listener) { cleanup += [failure] }
+      if let Err(failure) = path.remove() { cleanup += [failure] }
+      if cleanup.is_empty() { return Err(problem) }
+      return Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
     }
   }
   Ok(Server(path: path, listener: listener, limit: limit, spare: spare))
@@ -115,9 +117,11 @@ export pure interests(server: Server) -> List[device.Interest] {
 export proc ready(server: Server, fd: Int) -> Result[Polled, Error] {
   if fd == server.listener {
     var current = server
+    var fresh: List[Int] = []
     while current.connections.len() < MAX_CONNECTIONS {
       match unix.accept_stream(server.listener, 0ms) {
         Ok(client) => {
+          fresh += [client]
           current = {
             ...current,
             connections: [@current.connections, Connection(fd: client, parser: http.Parser(limit: server.limit))],
@@ -125,11 +129,31 @@ export proc ready(server: Server, fd: Int) -> Result[Polled, Error] {
         }
         Err(problem) => {
           if problem.errno == 23 or problem.errno == 24 {
-            unix.close_fd(current.spare)
+            var cleanup: List[Error] = []
+            if let Err(failure) = unix.close_fd(current.spare) { cleanup += [failure] }
             let refused = unix.accept_stream(server.listener, 0ms)
-            if let Ok(client) = refused { let _ = unix.close_fd(client) }
-            current = {...current, spare: unix.duplicate_fd(server.listener)?}
-            if let Err(problem) = refused { return Err(problem) }
+            if let Ok(client) = refused {
+              if let Err(failure) = unix.close_fd(client) { cleanup += [failure] }
+            }
+            let renewed = unix.duplicate_fd(server.listener)
+            var failure: Error? = null
+            if let Err(problem) = refused { failure = problem }
+            if let Err(problem) = renewed { cleanup += [problem] }
+            if failure == null and !cleanup.is_empty() {
+              failure = cleanup[0]
+              cleanup = cleanup[1..]
+            }
+            if let problem = failure {
+              for client in fresh {
+                if let Err(closed) = unix.close_fd(client) { cleanup += [closed] }
+              }
+              if let Ok(spare) = renewed {
+                if let Err(closed) = unix.close_fd(spare) { cleanup += [closed] }
+              }
+              if cleanup.is_empty() { return Err(problem) }
+              return Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
+            }
+            if let Ok(spare) = renewed { current = {...current, spare} }
           }
           break
         }
@@ -151,10 +175,10 @@ export proc ready(server: Server, fd: Int) -> Result[Polled, Error] {
       if problem.errno == 11 or problem.errno == 35 {
         return Ok(Polled(server: server, requests: []))
       }
-      return Ok(Polled(server: drop(server, fd), requests: []))
+      return Ok(Polled(server: drop(server, fd)?, requests: []))
     }
   }
-  if data.is_empty() { return Ok(Polled(server: drop(server, fd), requests: [])) }
+  if data.is_empty() { return Ok(Polled(server: drop(server, fd)?, requests: [])) }
   let parsed = http.feed(connection.parser, data)?
   var current = {...connection, parser: parsed.parser}
   if let failure = parsed.failure {
@@ -189,7 +213,7 @@ export proc answer(server: Server, fd: Int, response: http.Response, terminal = 
       if left <= 0 { break }
       if unix.poll_fds([{fd, events: ["writable"]}], timeout: time.millis((left + 999999) / 1000000))?.is_empty() { break }
     }
-    return Ok(drop(server, fd))
+    return drop(server, fd)
   }
   if let failure = current.failure {
     if current.remaining <= 1 {
@@ -202,11 +226,18 @@ export proc answer(server: Server, fd: Int, response: http.Response, terminal = 
   settle(server, current)
 }
 
-## Closes every connection and removes the socket file.
+## Closes every connection, the listener and the spare descriptor and removes
+## the socket file, attempting every step even when one fails. The first
+## failure is the cause and the message names every failed release.
 export proc close(server: Server) -> Result[Unit, Error] {
-  for connection in server.connections { let _ = unix.close_fd(connection.fd) }
-  let _ = unix.close_fd(server.listener)
-  let _ = unix.close_fd(server.spare)
-  let _ = server.path.remove()
-  Ok(())
+  var cleanup: List[Error] = []
+  for connection in server.connections {
+    if let Err(problem) = unix.close_fd(connection.fd) { cleanup += [problem] }
+  }
+  if let Err(problem) = unix.close_fd(server.listener) { cleanup += [problem] }
+  if let Err(problem) = unix.close_fd(server.spare) { cleanup += [problem] }
+  if let Err(problem) = server.path.remove() { cleanup += [problem] }
+  if cleanup.is_empty() { return Ok(()) }
+  if cleanup.len() == 1 { return Err(cleanup[0]) }
+  Err(errors.VmmError.Host(errors.combined(cleanup[0], cleanup[1..])), cause: cleanup[0])
 }

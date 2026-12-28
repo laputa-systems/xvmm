@@ -30,16 +30,20 @@ export proc open(configuration: machine.Drive) -> Result[Block, Error] {
     Ok(opened) => opened
     Err(problem) => {
       if let Ok(place) = configuration.path.resolve() {
-        if place.kind()? == "block" { return Err(errors.VmmError.Unsupported("block devices")) }
+        if let Ok(kind) = place.kind() {
+          if kind == "block" { return Err(errors.VmmError.Unsupported("block devices")) }
+        }
       }
       return Err(problem)
     }
   }
   match initialize(configuration, file) {
     Ok(device) => Ok(device)
-    Err(error) => match file.close() {
-      Ok(_) => Err(error)
-      Err(cleanup) => Err(errors.VmmError.Host(f"{error.message}; closing drive: {cleanup.message}"))
+    Err(error) => {
+      if let Err(cleanup) = file.close() {
+        return Err(errors.VmmError.Host(errors.combined(error, [cleanup])), cause: error)
+      }
+      Err(error)
     }
   }
 }

@@ -6,6 +6,7 @@ use api.routes
 use api.server
 use contracts.errors
 use contracts.machine
+use lifecycle.board
 use lifecycle.events
 use lifecycle.log
 use security.confine
@@ -33,7 +34,19 @@ proc configuration(path: Path) -> Result[Str] {
 proc acquire(options: arguments.Options) -> Result[Opened] {
   let text = if let path = options.configuration { configuration(path)? } else { null }
   let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, log.threshold(options.level)?)?
-  Ok(Opened(journal:, text:, api: if let path = options.socket { server.open(path, options.payload)? } else { null }))
+  var api: server.Server? = null
+  if let path = options.socket {
+    api = match server.open(path, options.payload) {
+      Ok(opened) => opened
+      Err(problem) => {
+        if let Err(failure) = log.close(journal) {
+          return Err(errors.VmmError.Host(errors.combined(problem, [failure])), cause: problem)
+        }
+        return Err(problem)
+      }
+    }
+  }
+  Ok(Opened(journal:, text:, api:))
 }
 
 proc start(options: arguments.Options, opened: Opened) -> Result[events.Monitor] {
@@ -81,12 +94,27 @@ let opened = match acquire(options) {
 let monitor = match start(options, opened) {
   Ok(monitor) => monitor
   Err(problem) => {
-    eprint f"xvmm: {problem.message}"
-    if let api = opened.api { server.close(api) }
+    var cleanup: List[Error] = []
+    if let api = opened.api {
+      if let Err(failure) = server.close(api) { cleanup += [failure] }
+    }
+    if let Err(failure) = log.close(opened.journal) { cleanup += [failure] }
+    eprint f"xvmm: {errors.combined(problem, cleanup)}"
     exit BAD_CONFIGURATION
   }
 }
-confine.enter(grant(monitor))?
+if let Err(problem) = confine.enter(grant(monitor)) {
+  var cleanup: List[Error] = []
+  if let machine = monitor.board {
+    if let Err(failure) = board.destroy(machine) { cleanup += [failure] }
+  }
+  if let api = monitor.server {
+    if let Err(failure) = server.close(api) { cleanup += [failure] }
+  }
+  if let Err(failure) = log.close(monitor.log) { cleanup += [failure] }
+  eprint f"xvmm: {errors.combined(problem, cleanup)}"
+  exit FAILED
+}
 match events.serve_events(monitor) {
   Ok(status) => { exit status }
   Err(problem) => {

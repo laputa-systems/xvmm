@@ -19,19 +19,24 @@ export type Served = {model: Model, queues: List[ring.Queue], interrupts: List[I
 ## A model with its name in the machine description.
 export type Opened = {id: Str, model: Model}
 
-## Opens every device of a machine in the order the guest finds them.
-export proc open_all(description: machine.Machine) -> Result[List[Opened], Error] {
+## The devices that opened and the first failure that stopped opening. Every
+## model in opened belongs to the caller, which releases it.
+export type Opening = {opened: List[Opened], failure: Error?}
+
+## Opens every device of a machine in the order the guest finds them, stopping
+## at the first one that fails. opened holds the devices opened before it.
+export proc open_all(description: machine.Machine) -> Opening {
   var opened: List[Opened] = []
   let attempt = try {
     for drive in description.drives { opened += [Opened(id: drive.id, model: Block(block.open(drive)?))] }
     for interface in description.interfaces { opened += [Opened(id: interface.id, model: Net(nic.open(interface)?))] }
     if let settings = description.vsock { opened += [Opened(id: "vsock", model: Vsock(vsock.open(settings)?))] }
   }
-  if let Err(failure) = attempt {
-    for device in opened { close(device.model)? }
-    return Err(failure)
+  let failure: Error? = match attempt {
+    Ok(_) => null
+    Err(problem) => problem
   }
-  Ok(opened)
+  Opening(opened:, failure:)
 }
 
 ## The virtio device type.

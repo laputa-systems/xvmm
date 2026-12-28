@@ -99,7 +99,8 @@ proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
       let outcome = perform(before, effect)
       let after = outcome ?? before
       let failure = match outcome { Ok(_) => null, Err(problem) => problem.message }
-      let completed = routes.completed(after.control, effect, failure)?
+      let terminal = match outcome { Ok(_) => false, Err(problem) => problem is errors.BuildFailure.Pinned }
+      let completed = routes.completed(after.control, effect, failure, terminal)?
       let answered = answer({...after, control: completed.control}, pending, completed.response, completed.ends)?
       Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
     }
@@ -199,7 +200,15 @@ export proc serve_events(start: Monitor) -> Result[Int, Error] {
 }
 
 proc close(monitor: Monitor) {
-  if let machine = monitor.board { board.destroy(machine) }
-  if let api = monitor.server { server.close(api) }
-  log.close(monitor.log)
+  var cleanup: List[Error] = []
+  if let machine = monitor.board {
+    if let Err(problem) = board.destroy(machine) { cleanup += [problem] }
+  }
+  if let api = monitor.server {
+    if let Err(problem) = server.close(api) { cleanup += [problem] }
+  }
+  if let Err(problem) = log.close(monitor.log) { cleanup += [problem] }
+  if cleanup.is_empty() { return Ok(()) }
+  if cleanup.len() == 1 { return Err(cleanup[0]) }
+  Err(errors.VmmError.Host(errors.combined(cleanup[0], cleanup[1..])), cause: cleanup[0])
 }

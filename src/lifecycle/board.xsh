@@ -51,20 +51,56 @@ pure root_argument(drive: machine.Drive) -> Str {
   f"root={device} {if drive.read_only { "ro" } else { "rw" }}"
 }
 
-## Creates the machine up to its first instruction.
+## Creates the machine up to its first instruction. Steps that can fail before
+## guest RAM is registered (opening devices, creating the VM, building the bus,
+## loading the image, adding processors and configuring them) run first; on
+## their failure every opened device, the RAM mapping and the VM are released
+## before the error returns. Registering guest memory is the last step: the
+## pinned runtime then keeps a registered mapping until the process ends, so a
+## failure after the first registration is errors.BuildFailure.Pinned and the
+## monitor must end instead of retrying. A failure whose release steps also fail
+## is errors.BuildFailure.Unreleased or Pinned with every release error kept.
 export proc build(description: machine.Machine) -> Result[Board, Error] {
   let ram = guest.allocate(RAM_DIRECTORY, description.memory)?
-  let slots = [Slot(id: opened.id, model: opened.model) for opened in devices.open_all(description)?]
-  let connected = bus.fresh([slot.model for slot in slots], description.pci)?
-  let start = load.load(ram, description, command_line(description, slots.len())?)?
-  var vm = kvm.create()?
-  for index in range(ram.ranges.len()) {
-    let range = ram.ranges[index]
-    kvm.map_memory(vm, index, range.start, ram.map, range.offset, range.length, log_dirty: description.track_dirty_pages)
+  let opening = devices.open_all(description)
+  let slots = [Slot(id: item.id, model: item.model) for item in opening.opened]
+  var vm: kvm.Vm? = null
+  var registered = false
+  let attempt = try {
+    if let problem = opening.failure { Err(problem)? }
+    var created = kvm.create()?
+    vm = created
+    let connected = bus.fresh([slot.model for slot in slots], description.pci)?
+    let start = load.load(ram, description, command_line(description, slots.len())?)?
+    for _ in range(description.vcpus) {
+      created = kvm.add_vcpu(created)?
+      vm = created
+    }
+    processor.configure(created, start.entry, start.instruction)?
+    for index in range(ram.ranges.len()) {
+      let range = ram.ranges[index]
+      # KVM_SET_USER_MEMORY_REGION registers the slot or fails without changing it.
+      kvm.map_memory(created, index, range.start, ram.map, range.offset, range.length, log_dirty: description.track_dirty_pages)?
+      registered = true
+    }
+    Board(machine: description, vm: created, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:, bus: connected)
   }
-  for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
-  processor.configure(vm, start.entry, start.instruction)
-  Ok(Board(machine: description, vm:, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:, bus: connected))
+  if let Err(problem) = attempt {
+    var cleanup: List[Error] = []
+    if let created = vm {
+      if let Err(failure) = kvm.destroy(created) { cleanup += [failure] }
+    }
+    for slot in slots {
+      if let Err(failure) = devices.close(slot.model) { cleanup += [failure] }
+    }
+    # Releases the mapping when no guest-memory registration pinned it.
+    if let Err(failure) = ram.map.close() { cleanup += [failure] }
+    let message = errors.combined(problem, cleanup)
+    if registered { return Err(errors.BuildFailure.Pinned(message, source: problem, cleanup:), cause: problem) }
+    if !cleanup.is_empty() { return Err(errors.BuildFailure.Unreleased(message, source: problem, cleanup:), cause: problem) }
+    return Err(problem)
+  }
+  attempt
 }
 
 pure same(board: Board) -> Turn { Turn(board:, action: device.Continue) }
@@ -241,9 +277,17 @@ export proc handle(board: Board, vcpu: kvm.Vcpu) -> Result[Turn, Error] {
   }
 }
 
-## Releases everything build created.
+## Releases everything build created: every processor, every opened device and
+## the RAM mapping, even when one release fails. No failure is dropped; the
+## first is the cause and the message names every failed release.
 export proc destroy(board: Board) -> Result[Unit, Error] {
-  kvm.destroy(board.vm)
-  for slot in board.slots { devices.close(slot.model) }
-  board.ram.map.close()
+  var cleanup: List[Error] = []
+  if let Err(problem) = kvm.destroy(board.vm) { cleanup += [problem] }
+  for slot in board.slots {
+    if let Err(problem) = devices.close(slot.model) { cleanup += [problem] }
+  }
+  if let Err(problem) = board.ram.map.close() { cleanup += [problem] }
+  if cleanup.is_empty() { return Ok(()) }
+  if cleanup.len() == 1 { return Err(cleanup[0]) }
+  Err(errors.VmmError.Host(errors.combined(cleanup[0], cleanup[1..])), cause: cleanup[0])
 }
