@@ -52,6 +52,15 @@ pci = select_register(pci, 148)?
 let port = bus.read_port(bus.Pci(pci), [model], 3324, 4)?
 assert port.value == b"\x03\x04\x05\x06"
 assert space.read(pci, configurations, capability + 16, 4)?.value == port.value
+assert space.read_port(pci, configurations, 3324, 2)?.value == port.value[..2]
+assert space.read_port(pci, configurations, 3325, 1)?.value == port.value[1..2]
+assert space.read(pci, configurations, capability + 17, 1)?.value == port.value[1..2]
+assert space.read(pci, configurations, base + 3, 2)?.value == b"\xff\xff"
+let command = space.write(pci, capability + 8, bytes.pack_le(20, 4)?)?.space
+let indirect_ack = space.write(command, capability + 17, b"\x01")?.space
+assert space.read(indirect_ack, configurations, original + 20, 1)?.value == b"\x01"
+let driver_status = space.write_port(indirect_ack, 3326, b"\x03")?.space
+assert space.read(driver_status, configurations, original + 20, 1)?.value == b"\x03"
 pci = space.write_port(select_register(pci, 140)?, 3324, bytes.pack_le(22, 4)?)?.space
 pci = space.write_port(select_register(pci, 144)?, 3324, bytes.pack_le(2, 4)?)?.space
 pci = space.write_port(select_register(pci, 148)?, 3324, bytes.pack_le(1, 4)?)?.space
@@ -69,7 +78,7 @@ for offset in [524287, 524288 + 16384] {
 }
 let local = space.write(four, capability + 8, bytes.pack_le(16384, 4)?)?.space
 assert space.read(local, both, capability + 16, 4)?.value == b"abcd"
-assert space.read(local, both, capability + 16, 2)?.value == bytes.zero(2)?
+assert space.read(local, both, capability + 16, 2)?.value == b"ab"
 let invalid = space.write(local, capability + 12, bytes.pack_le(3, 4)?)?.space
 assert space.read(invalid, both, capability + 16, 4)?.value == bytes.zero(4)?
 let one = space.write(pair, capability + 12, bytes.pack_le(1, 4)?)?.space
