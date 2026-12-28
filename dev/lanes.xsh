@@ -4,8 +4,9 @@
 ##!   status                     what counts, what is claimed and what is ready
 ##!   claim UNIT                 give the unit a lane, .work/wt/UNIT on lane/UNIT
 ##!   grade UNIT                 grade the lane as landing would, without effect
-##!   approve UNIT REVIEWER FILE sign the review in FILE for the lane as it is, or
-##!                              for the evaluator when UNIT is the word evaluator
+##!   approve WHAT COMMIT REVIEWER FILE
+##!                              sign the review in FILE. COMMIT is what was reviewed
+##!                              and WHAT the lane's unit, epoch or evaluator
 ##!   land UNIT                  move the lane to main, grade it and advance main
 ##!   release UNIT               give up a claim; the lane stays
 ##!   epoch                      adopt HEAD with another evaluator or other shared files
@@ -17,7 +18,7 @@
 
 use hillclimb
 
-type Case = {profile: Str, id: Str, outcome: Str}
+type Case = {profile: Str, id: Str, outcome: Str, reason: Str}
 type Report = {cases: List[Case]}
 type Delta = {required: Int, native: Int, gained: List[Str], remaining: List[Str]}
 type Scope = {paths: List[Str], cases: List[Str]}
@@ -29,11 +30,11 @@ type Overview = {base: Str, controller: Str, claims: Map[Lease], delta: Delta, r
 const MAIN = "refs/heads/main"
 const STATE = "refs/hillclimb/state"
 const LANDED = "refs/xvmm/main"
-# A busy host can make a case too slow. A real regression fails every time.
+# A busy host can make a case too slow.
 const ATTEMPTS = 2
 # The unit whose cases prove the first landing.
 const FIRST = "host"
-const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve UNIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
+const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve WHAT COMMIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
 
 let root = process.script_path()?.resolve()?.parent().parent()
 let state = fp"{env.get_or("XVMM_STATE", f"{env.get("HOME")?}/.local/state/xvmm")?}"
@@ -61,11 +62,13 @@ pure reason(text: Str) -> Str {
 
 proc overview() -> Result[Overview] { Ok(json.decode(control(["status"])?)?.require(Overview)?) }
 
-# The cases that count at a landed commit.
-proc natives(base: Str) -> Result[List[Str]] {
+proc graded(base: Str) -> Result[List[Case]] {
   let text = run.text git -C $store cat-file blob f"refs/hillclimb/reports/{base}"
-  Ok([f"{row.profile}:{row.id}" for row in json.decode(text)?.require(Report)?.cases if row.outcome == "native"])
+  Ok(json.decode(text)?.require(Report)?.cases)
 }
+
+# The cases that count at a landed commit.
+proc natives(base: Str) -> Result[List[Str]] { Ok([f"{row.profile}:{row.id}" for row in graded(base)? if row.outcome == "native"]) }
 
 # Makes the evaluator of a commit the one that grades. The same tree gives the
 # same commit everywhere.
@@ -185,11 +188,28 @@ proc tell(unit: Str, delta: Delta) {
 
 proc grade(unit: Str) { tell(unit, attempt(["run", "--head", align(unit)?])?) }
 
-proc approve(unit: Str, reviewer: Str, text: Path) {
+# Which files differ between two commits, and their content on both sides.
+proc content(base: Str, head: Str) -> Result[Str] {
+  Ok((run.text git -C $root diff-tree -r -z --raw --no-renames --no-abbrev $base $head))
+}
+
+# Signs only what the reviewer saw, whatever happened to the lane since.
+proc approve(what: Str, reviewed: Str, reviewer: Str, text: Path) {
   let evaluator = revision(trust, "HEAD")?
-  let own = unit == "evaluator"
-  let head = if own { stored_evaluator()? } else { align(unit)? }
-  let base = if own { head } else { revision(store, MAIN)? }
+  let commit = revision(root, f"{reviewed}^{{commit}}")?
+  let main = revision(store, MAIN)?
+  let head = match what {
+    "evaluator" => stored_evaluator()?
+    "epoch" => offered()?
+    else => align(what)?
+  }
+  let base = if what == "evaluator" { head } else { main }
+  let same = if what == "evaluator" {
+    revision(root, f"{commit}:conformance")? == revision(trust, "HEAD^{tree}")?
+  } else {
+    content((run.text git -C $root merge-base $main $commit).trim(), commit)? == content(base, head)?
+  }
+  fail f"{what} is no longer what was reviewed at {commit}; have the difference reviewed" unless same
   let script = root / "conformance/sign.xsh"
   run $runtime $script -- $key $store $base $head $evaluator $reviewer $text
   print f"approved {base}..{head}"
@@ -220,6 +240,7 @@ proc land(unit: Str) {
   require_approval(revision(store, MAIN)?, head)
   let lease = hold(unit)?
   tell(unit, attempt(["land", "--unit", unit, "--head", head, "--lease", lease])?)
+  for row in graded(head)? { if row.outcome == "native" and row.reason != "" { print f"unsteady {row.profile}:{row.id}: {row.reason}" } }
   run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
   print f"main is {head}"
 }
@@ -229,13 +250,20 @@ proc release(unit: Str) {
   let _ = control(["recover", "--unit", unit, "--lease", held.nonce])?
 }
 
+# HEAD of this clone, in the store as well.
+proc offered() -> Result[Str] {
+  let head = committed()?
+  run git -C $store fetch --quiet --no-tags $root f"+{head}:refs/xvmm/next"
+  Ok(head)
+}
+
 # Replaces main and the evaluator. Every case that counted must still count.
 proc renew() {
-  let head = committed()?
+  let head = offered()?
   let base = revision(store, MAIN)?
   let evaluator = revision(trust, "HEAD")?
-  run git -C $store fetch --quiet --no-tags $root f"+{head}:refs/xvmm/next"
   run git -C $store merge-base --is-ancestor $base $head
+  require_approval(base, head)
   let before = natives(base)?
   let place = f"refs/xvmm/epochs/{evaluator}-{base}"
   let saved = {state: revision(store, STATE)?, report: revision(store, f"refs/hillclimb/reports/{base}")?}
@@ -284,7 +312,7 @@ proc perform() {
     ["status"] => show()
     ["claim", unit] => begin(unit)
     ["grade", unit] => grade(unit)
-    ["approve", unit, reviewer, text] => approve(unit, reviewer, fp"{text}")
+    ["approve", what, commit, reviewer, text] => approve(what, commit, reviewer, fp"{text}")
     ["land", unit] => land(unit)
     ["release", unit] => release(unit)
     ["epoch"] => renew()

@@ -15,7 +15,7 @@ For the agent that owns one unit of [the plan](../conformance/plan.json). The co
    ```
 
 5. Read the difference, change the code, run it again. Commit as soon as a case newly matches and none of the unit is lost: `feat(api): parse the request line`. At most 72 characters, lowercase, imperative.
-6. Before you hand over, play the whole unit and commit everything. `git status --short` must be empty.
+6. Before you hand over, play the whole unit three times at once, `case.xsh UNIT UNIT UNIT`, which shows most races, and commit everything. `git status --short` must be empty.
 
 The script checks the types of all sources first and prints the errors, so run it after every edit. It takes about seven seconds. A line `-` was expected and is missing, a line `+` was printed instead. `the monitor said` shows standard error of the monitor.
 
@@ -101,23 +101,23 @@ What the reference does that its transcripts do not explain. Numbers are hexadec
 
 ## For the coordinator
 
-`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Then have the evaluator reviewed and approve it with `approve evaluator REVIEWER FILE`; `claim` refuses to open a lane under an evaluator nobody approved, also after an `epoch` that changed it. `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` checks all of this and the grader's own controls.
+`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Then have the evaluator reviewed and approve it with `approve evaluator COMMIT REVIEWER FILE`; `claim` refuses to open a lane under an evaluator nobody approved, also after an `epoch` that changed it. `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` checks all of this and the grader's own controls.
 
 ```sh
 bootstrap/buildlib-tasks dev/lanes.xsh status
 bootstrap/buildlib-tasks dev/lanes.xsh claim api
 bootstrap/buildlib-tasks dev/lanes.xsh grade api
-bootstrap/buildlib-tasks dev/lanes.xsh approve api REVIEWER .work/tmp/review-api.md
+bootstrap/buildlib-tasks dev/lanes.xsh approve api COMMIT REVIEWER .work/tmp/review-api.md
 bootstrap/buildlib-tasks dev/lanes.xsh land api
 bootstrap/buildlib-tasks dev/lanes.xsh publish
 ```
 
 - Claim every unit that is ready and give each its own agent: the output of `claim`, this file and nothing else. A unit is ready when all cases of the units it needs count.
 - `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
-- The reviewer is another agent with a fresh context in a checkout of the lane. Give it the diff and [the questions below](#reviewing-a-lane). An inexpensive model is enough; ask a stronger one about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself, let the lane's agent fix the real ones, write the report to a file and approve only when nothing important is open. The approval covers exactly that content; any further edit needs a new one.
+- The reviewer is another agent with a fresh context in a checkout of the lane. Give it the diff and [the questions below](#reviewing-a-lane). An inexpensive model is enough; ask a stronger one about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself, let the lane's agent fix the real ones, write the report to a file and approve only when nothing important is open. COMMIT is what the reviewer read: `approve` signs only when the lane still changes exactly that. Any further edit needs another look.
 - Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.
-- A lane that lost a case others had earned is refused. On a loaded host look at the `grade` output twice before you blame the lane.
-- When a lane reports that a shared contract, `src/lifecycle` or a case is wrong, fix it in this clone on top of the published main, commit, and run `epoch`. It refuses to lose a case.
+- A lane that lost a case others had earned is refused. On a loaded host look at the `grade` output twice before you blame the lane. `land` names the cases that only passed when repeated as `unsteady`; play such a case ten times and find the race before the next lane builds on it.
+- When a lane reports that a shared contract, `src/lifecycle` or a case is wrong, fix it in this clone on top of the published main, commit, have the change reviewed, and run `approve epoch COMMIT REVIEWER FILE` and `epoch`. It refuses to lose a case. When it changed the evaluator, approve that as well.
 - After two rounds without a gain hand the unit to a stronger agent with the reports so far. After a third, park it with the reason.
 
 ## Reviewing a lane

@@ -417,6 +417,7 @@
         "src/snapshot/state/capture.xsh"
       ],
       "needs": [
+        "serial-irq",
         "state",
         "block",
         "net",
