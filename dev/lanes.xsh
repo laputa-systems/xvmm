@@ -20,6 +20,7 @@ use hillclimb
 
 type Case = {profile: Str, id: Str, outcome: Str, reason: Str}
 type Report = {cases: List[Case]}
+type Receipt = {base: Str, head: Str, controller: Str, approved: Bool, reviewer: Str, evidence: Str}
 type Delta = {required: Int, native: Int, gained: List[Str], remaining: List[Str]}
 type Scope = {paths: List[Str], cases: List[Str]}
 type Plan = {units: Map[Scope]}
@@ -33,8 +34,6 @@ const LANDED = "refs/xvmm/main"
 # What an epoch replaces, kept until the new one stands.
 const PENDING = "refs/xvmm/pending"
 const SAVED = ["base", "evaluator", "state", "report"]
-# A busy host can make a case too slow.
-const ATTEMPTS = 2
 # The unit whose cases prove the first landing.
 const FIRST = "host"
 const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | review WHAT | approve WHAT AUTHOR REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
@@ -185,18 +184,7 @@ proc begin(unit: Str) {
   print f"open {[id for id in scope.cases if id not in passed].join(" ")}"
 }
 
-proc attempt(words: List[Str]) -> Result[Delta] {
-  for count in range(1, ATTEMPTS + 1) {
-    match control(words) {
-      Ok(text) => { return Ok(json.decode(text)?.require(Delta)?) }
-      Err(problem) => {
-        fail (problem.message) unless "native regression" in problem.message and count < ATTEMPTS
-        eprint f"attempt {count}: {problem.message.lines()[0]}"
-      }
-    }
-  }
-  fail "no attempt succeeded"
-}
+proc attempt(words: List[Str]) -> Result[Delta] { json.decode(control(words)?)?.require(Delta) }
 
 proc tell(unit: Str, delta: Delta) {
   let scope = json.read(root / "conformance/plan.json")?.require(Plan)?.units[unit]
@@ -239,11 +227,16 @@ proc stored_evaluator() -> Result[Str] {
   revision(store, "refs/xvmm/evaluator")
 }
 
-proc require_approval(base: Str, head: Str) {
+proc receipt(base: Str, head: Str) -> Result[Receipt] {
   let script = root / "conformance/review.xsh"
   let evaluator = revision(trust, "HEAD")?
   let asked = run.capture --text $runtime $script -- $store $base $head $evaluator
   fail (reason(asked.stderr)) unless asked.status.ok
+  json.decode(asked.stdout)?.require_exact(Receipt)
+}
+
+proc require_approval(base: Str, head: Str) {
+  let _ = receipt(base, head)?
 }
 
 # No lane is worth its work under an evaluator that nobody reviewed.
@@ -259,7 +252,6 @@ proc land(unit: Str) {
   require_approval(revision(store, MAIN)?, head)
   let lease = hold(unit)?
   tell(unit, attempt(["land", "--unit", unit, "--head", head, "--lease", lease])?)
-  for row in graded(head)? { if row.outcome == "native" and row.reason != "" { print f"unsteady {row.profile}:{row.id}: {row.reason}" } }
   run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
   print f"main is {head}"
 }
@@ -276,6 +268,12 @@ proc offered() -> Result[Str] {
   Ok(head)
 }
 
+pure inventory(manifest: Str) -> Result[List[Str]] {
+  let plan = json.decode(manifest)?.require(Plan)?
+  let ids = collect { for unit in plan.units { yield @unit.value.cases } }
+  Ok(ids |> sort |> collect)
+}
+
 # Replaces main and the evaluator. Every case that counted must still count.
 proc renew() {
   if pending()? != null { restore() }
@@ -283,6 +281,9 @@ proc renew() {
   let base = revision(store, MAIN)?
   let evaluator = revision(trust, "HEAD")?
   run git -C $store merge-base --is-ancestor $base $head
+  let previous = run.text git -C $trust show HEAD:plan.json
+  let proposed = run.text git -C $store show f"{head}:conformance/plan.json"
+  fail "epoch changes required case IDs" unless inventory(previous)? == inventory(proposed)?
   require_approval(base, head)
   let before = natives(base)?
   let place = f"refs/xvmm/epochs/{evaluator}-{base}"
@@ -329,19 +330,41 @@ proc transact(changes: List[Str]) {
 }
 
 proc publish() {
+  let settled = overview()?
+  require_evaluator()
   let origin = (run.text git -C $root remote get-url --push origin).trim()
-  run git -C $store push --quiet $origin f"{MAIN}:{MAIN}"
+  run git -C $store push --quiet $origin f"{settled.base}:{MAIN}"
+}
+
+proc ratchet(head: Str) {
+  let stored = run.capture --text git -C $store cat-file blob f"refs/hillclimb/reviews/{head}"
+  fail "preflight needs a reviewed landing after init or epoch" unless stored.status.ok
+  let review = json.decode(stored.stdout)?.require_exact(Receipt)?
+  let base = review.base
+  fail "the landing review changed" unless review == receipt(base, head)?
+  let proof = root / "dev/ratchet.xsh"
+  tempdir temp {
+    let before = temp / "before"
+    let after = temp / "after"
+    run git -C $store cat-file blob f"refs/hillclimb/reports/{base}" > $before
+    run git -C $store cat-file blob f"refs/hillclimb/reports/{head}" > $after
+    env ({XSH_MODULE_PATH: f"{controller / "tools/hillclimb"}"}) {
+      run $runtime $proof -- $before $base $after $head
+    }
+  }
 }
 
 proc preflight() {
   fail "open the campaign with init first" unless store.exists()?
+  let settled = overview()?
   let head = committed()?
-  fail "main is not this commit; use epoch" unless revision(store, MAIN)? == head
+  fail "main is not this commit; use epoch" unless settled.base == head
   fail "another evaluator grades; use epoch" unless revision(root, "HEAD:conformance")? == revision(trust, "HEAD^{tree}")?
   require_evaluator()
   let passed = natives(head)?
   let lost = [id for id in json.read(root / "conformance/plan.json")?.require(Plan)?.units[FIRST].cases if id not in passed]
   fail f"the first unit is open: {lost.join(" ")}" unless lost.is_empty()
+  ratchet(head)
   show()
   print "The evidence is complete. The owner decides whether lanes open."
 }

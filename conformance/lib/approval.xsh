@@ -11,9 +11,12 @@ export type Approval = {target: Target, author: Str, reviewer: Str, evidence: St
 
 type Signed = {statement: Str, signature: Str, report: Str}
 
-pure place(store: Path, target: Target) -> Path {
+pure place(store: Path, target: Target) -> Result[Path] {
+  for commit in [target.base, target.head, target.controller] {
+    fail f"expected a full commit ID, got {commit}" unless rx"^[0-9a-f]{40}$".matches(commit)
+  }
   let identity = hash.sha256(bytes.from_text(f"{target.base} {target.head} {target.controller}")).hex()
-  store / "reviews" / "v2" / f"{identity}.json"
+  Ok(store / "reviews" / "v2" / f"{identity}.json")
 }
 
 pure validate(record: Approval, text: Str) -> Result[Unit] {
@@ -31,7 +34,7 @@ pure validate(record: Approval, text: Str) -> Result[Unit] {
 export proc sign(key: Path, store: Path, target: Target, author: Str, reviewer: Str, text: Str) -> Result[Unit, Error] {
   let record = Approval(target:, author:, reviewer:, evidence: hash.sha256(bytes.from_text(text)).hex())
   validate(record, text)
-  let file = place(store, target)
+  let file = place(store, target)?
   file.parent().mkdir(parents: true)
   let statement = json.encode(record)?
   tempdir temp {
@@ -45,7 +48,7 @@ export proc sign(key: Path, store: Path, target: Target, author: Str, reviewer: 
 
 ## Reads the approval of a change and checks its signature and its review.
 export proc verify(signers: Path, store: Path, target: Target) -> Result[Approval, Error] {
-  let file = place(store, target)
+  let file = place(store, target)?
   fail "nobody approved this change" unless file.exists()?
   let signed = json.read(file)?.require_exact(Signed)?
   tempdir temp {

@@ -12,8 +12,7 @@ const SECOND = 1000000000
 # The controller stops this program after 300 seconds. A case may take 40, one of
 # Laputa's 100; those start first and are not repeated.
 const LONG = "L-X86:CONSUMER/"
-const FIRST_ROUND = 190
-const SECOND_ROUND = 240
+const START_DEADLINE = 190
 const RECORDED = "the recorded transcript"
 
 exit 2 unless args.len() == 3
@@ -56,27 +55,9 @@ let playable = [@[id for id in known if id.starts_with(LONG)], @[id for id in kn
 
 proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == frozen.cases[id].transcript }
 
-proc round(wanted: List[Str], jobs: Int, seconds: Int) -> Result[List[player.Played]] {
-  player.play(subject, files, [evidence.name(id) for id in wanted], jobs:, deadline: begun + seconds * SECOND)
-}
-
 var results: Map[player.Played] = {}
-var retried: List[Str] = []
-let first = round(playable, 12, FIRST_ROUND)?
+let first = player.play(subject, files, [evidence.name(id) for id in playable], jobs: 12, deadline: begun + START_DEADLINE * SECOND)?
 for index in range(playable.len()) { results[playable[index]] = first[index] }
-# A case that failed for lack of time on a busy host gets another chance, and
-# counts only when it then passes twice in a row.
-let again = [id for id in playable if ! id.starts_with(LONG) and ! matches(id, results[id]) and "Unsupported" not in results[id].failure]
-let second = round(again, 8, SECOND_ROUND)?
-let promising = [index for index in range(again.len()) if matches(again[index], second[index])]
-let third = round([again[index] for index in promising], 4, SECOND_ROUND)?
-for position in range(promising.len()) {
-  let id = again[promising[position]]
-  if matches(id, third[position]) {
-    results[id] = third[position]
-    retried += [id]
-  }
-}
 
 proc row(id: Str) -> Result[Row] {
   let profile = id.split(":")[0]
@@ -88,7 +69,7 @@ proc row(id: Str) -> Result[Row] {
   let reference = evidence.digest(expected.transcript.join("\n"))
   let played = results[id]
   if matches(id, played) {
-    return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: RECORDED, artifact: reference, outcome: "native", reason: if id in retried { "failed once" } else { "" }, applicable: true))
+    return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: RECORDED, artifact: reference, outcome: "native", reason: "", applicable: true))
   }
   if played.failure != "" {
     let outcome = if "Unsupported" in played.failure { "unsupported" } else { "incorrect" }

@@ -45,6 +45,7 @@
         "L-X86:BOOT-X86/smp4",
         "L-X86:BOOT-X86/irq",
         "L-X86:BOOT-X86/timer",
+        "L-X86:API/refuse-nested",
         "L-X86:BOOT-X86/reboot",
         "L-X86:BOOT-X86/invalid",
         "L-X86:BOOT-X86/overlap",
@@ -130,7 +131,9 @@
       "paths": [
         "src/api"
       ],
-      "needs": [],
+      "needs": [
+        "serial-irq"
+      ],
       "cases": [
         "L-X86:CFG/api-sock",
         "L-X86:CFG/id",
@@ -168,7 +171,6 @@
         "L-X86:API/refuse-vhost-user",
         "L-X86:API/refuse-async",
         "L-X86:API/refuse-gdb",
-        "L-X86:API/refuse-nested",
         "L-X86:API/refuse-cpu-template",
         "L-X86:API/refuse-mmds",
         "L-X86:API/refuse-balloon",

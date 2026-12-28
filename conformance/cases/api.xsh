@@ -132,11 +132,12 @@ pure foreign(name: Str) -> List[session.Step]? {
 }
 
 proc external_state(kit: guest.Kit) -> Result[Str] {
+  let restored = loaded(kit, [guest.restore(), guest.proceed(), session.Type("x")])?
   # The header of a Firecracker state file, then bytes that belong to no version.
   (kit.dir / "state").write(bytes.concat([bytes.pack_le(508934814873944064, 8)?, guest.nonce(length: 32768)?]))
   (kit.dir / "memory").write(bytes.zero(134217728)?)
   let shown = guest.perform(guest.serve(kit)?, [guest.restore()], ms: 300)?
-  Ok(shown.replace("still running", with: "running"))
+  Ok(f"{restored}\n{shown.replace("still running", with: "running")}")
 }
 
 ## Plays a case.
