@@ -41,11 +41,11 @@ pure slot(count: Int) -> Int { count % 5 * 3 }
 pure header(count: Int) -> Int { HEADERS + count % 5 * 64 }
 
 # Puts a request into the ring.
-proc put(rig: Rig, request: Request) -> Result[Rig] {
+proc put(rig: Rig, request: Request, header_length = 16) -> Result[Rig] {
   let at = header(rig.count)
   guest.write(rig.ram, at, bytes.concat([bytes.pack_le(request.kind, 4)?, bytes.zero(4)?, bytes.pack_signed(request.sector, 8, "little")?, bytes.pack_le(UNTOUCHED, 1)?]))
   let data = if request.kind == FLUSH { [] } else { [driver.Piece(address: request.address, length: request.length, writable: request.kind != WRITE)] }
-  driver.chain(rig.ram, slot(rig.count), [driver.Piece(address: at, length: 16), @data, driver.Piece(address: at + 16, length: 1, writable: true)])
+  driver.chain(rig.ram, slot(rig.count), [driver.Piece(address: at, length: header_length), @data, driver.Piece(address: at + 16, length: 1, writable: true)])
   driver.offer(rig.ram, rig.count, [slot(rig.count)])
   Ok({...rig, count: rig.count + 1})
 }
@@ -141,7 +141,25 @@ proc capacity() {
   }
 }
 
+proc short_headers() {
+  let data = content("short", 1)?
+  let sentinel = driver.pattern(9, SECTOR)?
+  var rig = rigged(drive(name: "short", writeback: true))?
+  guest.write(rig.ram, BUFFERS, sentinel)
+  for kind in [READ, WRITE, FLUSH] {
+    rig = notified(put(rig, Request(kind: kind), header_length: 8)?)?
+    assert outcome(rig, rig.count - 1)? == "0/238"
+    assert memory(rig, BUFFERS, sentinel)?
+    assert p"short".read_bytes()? == data
+  }
+  rig = notified(put(rig, Request(kind: READ, sector: 7))?)?
+  assert outcome(rig, rig.count - 1)? == "513/0"
+  assert memory(rig, BUFFERS, data[3584..4096])?
+  block.close(rig.device)
+}
+
 proc boundary() {
+  short_headers()
   let data = content("disk", 1)?
   var rig = rigged(drive())?
   let last = SECTORS - 1
