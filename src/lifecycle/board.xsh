@@ -188,12 +188,27 @@ export proc device_ready(board: Board, index: Int, fd: Int, events: List[Str]) -
   Ok(same(served(board, index, devices.ready(board.slots[index].model, bus.queues(board.bus, index), board.ram, fd, events)?)?))
 }
 
-## Lets a drive continue on another host file and tells the guest.
-export proc replace_drive(board: Board, id: Str, path: Path) -> Result[Board, Error] {
+## After notification succeeds the caller owns the new board and must retire the previous drive.
+export type Replacement = {board: Board, previous: devices.Model}
+
+## On failure the original board and backing file are still usable.
+export proc replace_drive(board: Board, id: Str, path: Path) -> Result[Replacement, Error] {
   for index in range(board.slots.len()) {
     if board.slots[index].id == id {
-      let changed = with_model(board, index, devices.replace_file(board.slots[index].model, path)?)
-      return Ok({...changed, bus: bus.reconfigure(board.bus, board.vm, index)?})
+      let previous = board.slots[index].model
+      let opened = devices.open_replacement(previous, path)?
+      let connected = match bus.reconfigure(board.bus, board.vm, index) {
+        Ok(value) => value
+        Err(problem) => {
+          if let Err(cleanup) = devices.close(opened) {
+            return Err(errors.VmmError.Host(f"{problem.message}, closing replacement: {cleanup.message}"))
+          }
+          return Err(problem)
+        }
+      }
+      let drives = [if drive.id == id { {...drive, path} } else { drive } for drive in board.machine.drives]
+      let changed = {...with_model(board, index, opened), bus: connected, machine: {...board.machine, drives}}
+      return Ok(Replacement(board: changed, previous:))
     }
   }
   Err(errors.VmmError.Invalid(f"no drive {id}"))

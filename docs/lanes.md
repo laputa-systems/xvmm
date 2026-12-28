@@ -137,6 +137,8 @@ bootstrap/buildlib-tasks dev/lanes.xsh publish
 
 ## Reviewing a lane
 
+For a block candidate, run `tests/host/replacement.xsh` on the KVM host. A failed interrupt must retain the old backing and release the candidate. A successful switch must update both machine descriptions and retire only the old file. With net and vsock present, run `tests/host/service.xsh` to check saturated queues, wrap, merged receive recovery and a stalled writer alongside readable input. Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. These checks require the corresponding implementations and earn no IDs.
+
 All cases of a lane pass before it is reviewed, so look for what no case shows. Read this file, the `##` contracts of the changed files, their callers and what the cases of the unit already prove. For every changed function ask:
 
 - Which value can a hostile guest, client or file put here, including the largest and those of 2^63 and more? Which kind of error comes out, and is it the one the contract names?

@@ -143,7 +143,12 @@ export proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, 
     }
     routes.ReplaceDrive(change) => {
       guard let machine = monitor.board else { return Err(errors.VmmError.State("the machine has not started")) }
-      Ok({...monitor, board: board.replace_drive(machine, change.id, change.path)?})
+      let replaced = board.replace_drive(machine, change.id, change.path)?
+      let updated = {...monitor, board: replaced.board, control: {...monitor.control, machine: replaced.board.machine}}
+      if let Err(problem) = devices.close(replaced.previous) {
+        log.record(updated.log, log.Failure, f"drive replaced but closing previous backing failed: {problem.message}")
+      }
+      Ok(updated)
     }
     routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level, change.show_level, change.show_origin)?})
   }

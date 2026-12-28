@@ -90,14 +90,10 @@ export proc reset(model: Model) -> Result[Model, Error] {
   match model { Block(it) => Ok(Block(block.reset(it)?)), Net(it) => Ok(Net(nic.reset(it)?)), Vsock(it) => Ok(Vsock(vsock.reset(it)?)) }
 }
 
-## Opens another host file behind a drive and releases the old one.
-export proc replace_file(model: Model, path: Path) -> Result[Model, Error] {
+## Opens a candidate backing file. The caller still owns the original drive.
+export proc open_replacement(model: Model, path: Path) -> Result[Model, Error] {
   match model {
-    Block(it) => {
-      let opened = block.open({...it.drive, path})?
-      block.close(it)
-      Ok(Block(opened))
-    }
+    Block(it) => Ok(Block(block.open({...it.drive, path})?))
     else => Err(errors.VmmError.Invalid("the device is not a drive"))
   }
 }
