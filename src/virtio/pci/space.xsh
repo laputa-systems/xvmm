@@ -55,8 +55,8 @@ export pure write(_space: Space, _address: Int, _data: Bytes) -> Result[Written,
 ## Whether the bus answers a port: 0xcf8 to 0xcff.
 export pure owns_port(port: Int) -> Bool { port >= 3320 and port < 3328 }
 
-## Reads a port of owns_port.
-export pure read_port(_space: Space, _port: Int, _width: Int) -> Result[Bytes, Error] {
+## Indirect BAR reads through PCI_CFG have the same device data and side effects as MMIO.
+export pure read_port(_space: Space, _configurations: List[Bytes], _port: Int, _width: Int) -> Result[Reading, Error] {
   Err(errors.VmmError.Unsupported("the PCI transport"))
 }
 

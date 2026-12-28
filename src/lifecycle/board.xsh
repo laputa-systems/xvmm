@@ -89,7 +89,9 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
     } else if port in [layout.KEYBOARD_PORT, layout.KEYBOARD_PORT + 4] and access.width == 1 {
       values += [keyboard.read(current.keyboard, port - layout.KEYBOARD_PORT)?.value]
     } else {
-      values += [bus.read_port(current.bus, port, access.width)? ?? bytes.zero(access.width)?]
+      let done = bus.read_port(current.bus, [slot.model for slot in current.slots], port, access.width)?
+      current = {...current, bus: done.bus}
+      values += [done.value]
     }
   }
   kvm.reply_port(vcpu, access, bytes.concat(values))

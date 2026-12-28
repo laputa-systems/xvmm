@@ -129,10 +129,15 @@ export proc write(bus: Bus, vm: kvm.Vm, address: Int, data: Bytes) -> Result[Wri
   }
 }
 
-## Reads a port the bus answers; null means that it is not one.
-export pure read_port(bus: Bus, port: Int, width: Int) -> Result[Bytes?, Error] {
-  if let Pci(it) = bus { if space.owns_port(port) { return Ok(space.read_port(it, port, width)?) } }
-  Ok(null)
+## Returns the bus after the read. Unclaimed ports read as zero.
+export pure read_port(bus: Bus, models: List[devices.Model], port: Int, width: Int) -> Result[Reading, Error] {
+  if let Pci(it) = bus {
+    if space.owns_port(port) {
+      let done = space.read_port(it, [devices.configuration(model) for model in models], port, width)?
+      return Ok(Reading(bus: Pci(done.space), value: done.value))
+    }
+  }
+  Ok(Reading(bus:, value: bytes.zero(width)?))
 }
 
 ## Writes a port the bus answers; null means that it is not one.

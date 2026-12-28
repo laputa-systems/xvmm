@@ -22,6 +22,10 @@ let kind = space.Kind(device_type: nic.TYPE, features: 65535, queue_count: nic.Q
 let pci = space.Function(kind:, queues: window.queues, accepted: 32)
 let windows = bus.Windows([window, {...window, accepted: 128}])
 let functions = bus.Pci(space.Space(functions: [pci]))
+for transport_bus in [windows, functions] {
+  let idle = bus.read_port(transport_bus, [model], 3319, 4)?
+  assert idle.bus == transport_bus and idle.value == bytes.zero(4)?
+}
 assert bus.accepted(windows, 0) == 0
 assert bus.accepted(windows, 1) == 128
 assert bus.accepted(functions, 0) == 32

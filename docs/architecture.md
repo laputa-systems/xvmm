@@ -21,6 +21,8 @@ Laputa / usr / xd / xfx / buildlib
 
 ### Contracts
 
+PCI configuration ports and memory-mapped configuration space share device configuration bytes. A read returns both the bytes and the resulting transport state. Apply that state before the next element of a repeated port read, including indirect PCI_CFG accesses to registers with read side effects. MSI-X addresses carry all 64 bits through the signed XSH integer and the little-endian KVM request. KVM errors propagate to the caller.
+
 | Proposed module | Responsibility / constraint |
 | --- | --- |
 | src/contracts | Coordinator-owned typed addresses, lengths, handles, lifecycle, errors, capability profiles, portable device state. Freeze before lanes. |
