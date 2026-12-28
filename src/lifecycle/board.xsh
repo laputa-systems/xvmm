@@ -33,7 +33,7 @@ export type Board = {
 }
 
 ## The board after one event. output is for the console.
-export type Turn = {board: Board, output: Bytes = b"", action: device.Action}
+export type Turn = {board: Board, output: Bytes = b"", action: device.Action, activation_error: Error? = null}
 
 ## The complete kernel command line of a machine.
 export pure command_line(description: machine.Machine, device_count: Int) -> Result[Str, Error] {
@@ -66,11 +66,11 @@ export proc build(description: machine.Machine) -> Result[Board, Error] {
   Ok(Board(machine: description, vm:, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:, bus: connected))
 }
 
-pure same(board: Board) -> Turn { {board, output: b"", action: device.Continue} }
+pure same(board: Board) -> Turn { Turn(board:, action: device.Continue) }
 
 proc uart_step(board: Board, step: uart.Step) -> Result[Turn] {
   if let level = step.line_level { kvm.set_line(board.vm, layout.SERIAL_LINE, level) }
-  Ok({board: {...board, uart: step.state}, output: step.output, action: step.action})
+  Ok(Turn(board: {...board, uart: step.state}, output: step.output, action: step.action))
 }
 
 ## Gives the serial port bytes from the console.
@@ -96,7 +96,7 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
 }
 
 proc write_port(board: Board, access: kvm.PortAccess) -> Result[Turn] {
-  if let done = bus.write_port(board.bus, board.vm, access.port, access.data)? { return Ok(same(after_write(board, done)?)) }
+  if let done = bus.write_port(board.bus, board.vm, access.port, access.data)? { return after_write(board, done) }
   return Ok(same(board)) unless access.width == 1
   var turn = same(board)
   var output: List[Bytes] = []
@@ -106,7 +106,7 @@ proc write_port(board: Board, access: kvm.PortAccess) -> Result[Turn] {
       output += [turn.output]
     } else if access.port in [layout.KEYBOARD_PORT, layout.KEYBOARD_PORT + 4] {
       let step = keyboard.write(turn.board.keyboard, access.port - layout.KEYBOARD_PORT, value)
-      turn = {board: {...turn.board, keyboard: step.state}, output: b"", action: step.action}
+      turn = Turn(board: {...turn.board, keyboard: step.state}, action: step.action)
     }
   }
   Ok({...turn, output: bytes.concat(output)})
@@ -118,19 +118,21 @@ pure with_model(board: Board, index: Int, model: devices.Model) -> Board {
 
 ## A full batch can end before take observes an empty queue and rearms EVENT_IDX.
 ## Keep one retry per queue, in arrival order across devices.
-export pure schedule(pending: List[space.NotifiedQueue], index: Int, before: List[ring.Queue], after: List[ring.Queue]) -> List[space.NotifiedQueue] {
+export pure schedule(pending: List[space.NotifiedQueue], index: Int, before: List[ring.Queue], after: List[ring.Queue]) -> Result[List[space.NotifiedQueue], Error] {
+  if before.len() != after.len() { return Err(errors.VmmError.State("device changed its queue count")) }
   var next = [item for item in pending if item.device != index or after[item.queue].ready]
   for number in range(after.len()) {
     let queue = after[number]
     let consumed = (queue.next_available - before[number].next_available + 65536) % 65536
     let item = space.NotifiedQueue(device: index, queue: number)
-    if queue.ready and queue.size > 0 and consumed >= queue.size and item not in next { next += [item] }
+    if consumed > before[number].size { return Err(errors.VmmError.State("device exceeded its queue service limit")) }
+    if queue.ready and consumed > 0 and consumed == before[number].size and item not in next { next += [item] }
   }
-  next
+  Ok(next)
 }
 
 proc served(board: Board, index: Int, done: devices.Served) -> Result[Board] {
-  let pending = schedule(board.pending, index, bus.queues(board.bus, index), done.queues)
+  let pending = schedule(board.pending, index, bus.queues(board.bus, index), done.queues)?
   let connected = bus.interrupt(bus.with_queues(board.bus, index, done.queues), board.vm, index, done.interrupts)?
   Ok({...with_model(board, index, done.model), bus: connected, pending})
 }
@@ -141,27 +143,30 @@ proc read_memory(board: Board, vcpu: kvm.Vcpu, access: kvm.MemoryAccess) -> Resu
   Ok(same({...board, bus: done.bus}))
 }
 
-proc after_write(board: Board, done: bus.Written) -> Result[Board] {
+proc notify(board: Board, item: space.NotifiedQueue) -> Result[Board] {
+  let index = item.device
+  served(board, index, devices.notify(board.slots[index].model, bus.queues(board.bus, index), board.ram, item.queue)?)
+}
+
+## Apply a transport event, keeping host setup errors for the monitor log.
+export proc after_write(board: Board, done: bus.Written) -> Result[Turn, Error] {
   let changed = {...board, bus: done.bus}
   match done.event {
-    bus.Nothing => Ok(changed)
+    bus.Nothing => Ok(same(changed))
     bus.Activate(index) => {
       for queue in bus.queues(changed.bus, index) {
-        if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok({...changed, bus: bus.failed(changed.bus, index)}) } }
+        if queue.ready { if let Err(_) = ring.validate(queue, board.ram.ranges) { return Ok(same({...changed, bus: bus.failed(changed.bus, index)})) } }
       }
-      guard let active = devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index)) else {
-        return Ok({...changed, bus: bus.failed(changed.bus, index)})
+      match devices.activate(changed.slots[index].model, bus.accepted(changed.bus, index)) {
+        Ok(active) => Ok(same(with_model(changed, index, active)))
+        Err(problem) => Ok(Turn(board: {...changed, bus: bus.failed(changed.bus, index)}, action: device.Continue, activation_error: problem))
       }
-      Ok(with_model(changed, index, active))
     }
     bus.Reset(index) => {
       let reset = with_model(changed, index, devices.reset(board.slots[index].model)?)
-      Ok({...reset, pending: [item for item in reset.pending if item.device != index]})
+      Ok(same({...reset, pending: [item for item in reset.pending if item.device != index]}))
     }
-    bus.Notify(notified) => {
-      let index = notified.device
-      served(changed, index, devices.notify(board.slots[index].model, bus.queues(changed.bus, index), board.ram, notified.queue)?)
-    }
+    bus.Notify(notified) => Ok(same(notify(changed, notified)?))
   }
 }
 
@@ -171,11 +176,11 @@ export proc serve_pending(board: Board) -> Result[Board, Error] {
   let item = board.pending[0]
   let next = {...board, pending: board.pending[1..]}
   if !bus.active(board.bus, item.device) { return Ok(next) }
-  after_write(next, bus.Written(bus: board.bus, event: bus.Notify(item)))
+  notify(next, item)
 }
 
 proc write_memory(board: Board, access: kvm.MemoryAccess) -> Result[Turn] {
-  Ok(same(after_write(board, bus.write(board.bus, board.vm, access.address, access.data)?)?))
+  after_write(board, bus.write(board.bus, board.vm, access.address, access.data)?)
 }
 
 ## Serves a device descriptor that became ready.
@@ -201,8 +206,8 @@ export proc handle(board: Board, vcpu: kvm.Vcpu) -> Result[Turn, Error] {
     kvm.PortWrite(access) => write_port(board, access)
     kvm.MemoryRead(access) => read_memory(board, vcpu, access)
     kvm.MemoryWrite(access) => write_memory(board, access)
-    kvm.Halted => Ok({board, output: b"", action: device.Shutdown})
-    kvm.Shutdown => Ok({board, output: b"", action: device.Shutdown})
+    kvm.Halted => Ok(Turn(board:, action: device.Shutdown))
+    kvm.Shutdown => Ok(Turn(board:, action: device.Shutdown))
     kvm.Failed(reason) => Err(errors.VmmError.Host(f"vCPU {vcpu.id}: {reason}"))
     kvm.Running => Ok(same(board))
   }

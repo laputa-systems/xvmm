@@ -26,6 +26,7 @@ type Wait = {fd: Int, events: List[Str]}
 type Turned = {monitor: Monitor, status: Int? = null}
 
 proc emit(monitor: Monitor, turn: board.Turn) -> Result[Turned] {
+  if let problem = turn.activation_error { log.record(monitor.log, log.Failure, f"device activation failed: {problem.message}") }
   if !turn.output.is_empty() {
     io.write_stdout_bytes(turn.output)
     io.flush_stdout()
@@ -157,24 +158,33 @@ proc turn(monitor: Monitor, entry: Wait) -> Result[Turned] {
   board_ready(monitor, machine, entry)
 }
 
+## The monitor and the descriptors ready after one poll.
+export type Polled = {monitor: Monitor, ready: List[device.Interest]}
+
+## Revisit at most one queue before checking the other event sources.
+export proc poll_turn(start: Monitor) -> Result[Polled, Error] {
+  var monitor = start
+  var again = false
+  if running(monitor) {
+    if let machine = monitor.board {
+      let next = board.serve_pending(machine)?
+      monitor = {...monitor, board: next}
+      again = !next.pending.is_empty()
+    }
+  }
+  let entries = waits(monitor)?
+  let ready = if again { unix.poll_fds(entries, timeout: 0ms)? } else { unix.poll_fds(entries)? }
+  Ok({monitor, ready})
+}
+
 ## Serves events until the machine ends and returns the exit status.
 export proc serve_events(start: Monitor) -> Result[Int, Error] {
   var monitor = start
   defer close(monitor)?
   while true {
-    var again = false
-    if running(monitor) {
-      if let machine = monitor.board {
-        if !machine.pending.is_empty() {
-          let next = board.serve_pending(machine)?
-          monitor = {...monitor, board: next}
-          again = !next.pending.is_empty()
-        }
-      }
-    }
-    let entries = waits(monitor)?
-    let ready = if again { unix.poll_fds(entries, timeout: 0ms)? } else { unix.poll_fds(entries)? }
-    for entry in ready {
+    let polled = poll_turn(monitor)?
+    monitor = polled.monitor
+    for entry in polled.ready {
       let turned = turn(monitor, entry)?
       monitor = turned.monitor
       if let status = turned.status { return Ok(status) }
