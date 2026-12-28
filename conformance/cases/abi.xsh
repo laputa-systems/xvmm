@@ -16,7 +16,7 @@ proc cancel(kit: guest.Kit) -> Result[Str] {
 
 proc cleanup(kit: guest.Kit) -> Result[Str] {
   guest.prepare(kit, [probe.say("one run")])
-  let mine = ["console", "errors", "input", "wire", "status", "kernel", "machine.json"]
+  let mine = ["kernel", "machine.json"]
   var lines: List[Str] = []
   for round in range(3) {
     lines += [f"round {round}", guest.finish(guest.start(kit, guest.Machine(vcpus: 2))?)?]

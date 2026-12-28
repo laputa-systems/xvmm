@@ -21,8 +21,8 @@ export pure firecracker(binary: Path) -> session.Subject {
   session.Subject(name: "firecracker", program: ["/runtime"], binds: [binary.display(), "/runtime"])
 }
 
-## Plays the cases, several at once, and keeps the order. After deadline, a time of
-## time.monotonic, no case starts any more.
+## Plays the cases, several at once, and keeps the order; an ID may repeat. After
+## deadline, a time of time.monotonic, no case starts any more.
 export proc play(subject: session.Subject, files: Path, ids: List[Str], jobs = 8, deadline: Int? = null) -> Result[List[Played], Error] {
   let base = fp"{env.get("HOME")?}/.s"
   base.mkdir(parents: true)
@@ -31,7 +31,7 @@ export proc play(subject: session.Subject, files: Path, ids: List[Str], jobs = 8
   defer {
     run rm -rf $root
   }
-  let settled = ids |> par-map(jobs:, settle: true) { |id| one(subject, files, deadline, id, root / id.replace("/", with: "-").replace(":", with: "-"))? } |> collect
+  let settled = range(ids.len()) |> par-map(jobs:, settle: true) { |index| one(subject, files, deadline, ids[index], root / f"{index}")? } |> collect
   Ok([match settled[index] {
     Ok(played) => played
     Err(problem) => Played(id: ids[index], transcript: "", failure: problem.message, errors: "", ms: 0)
@@ -44,7 +44,7 @@ proc one(subject: session.Subject, files: Path, deadline: Int?, id: Str, dir: Pa
   dir.mkdir()
   let outcome = catalog.play(id, guest.Kit(subject:, dir:, files:))
   let ms = (time.monotonic()? - begun) / 1000000
-  let log = dir / "errors"
+  let log = fp"{dir}.run/errors"
   let errors = if log.exists()? { log.read_bytes()?.decode_lossy() } else { "" }
   match outcome {
     Ok(transcript) => Ok(Played(id:, transcript:, failure: "", errors:, ms:))

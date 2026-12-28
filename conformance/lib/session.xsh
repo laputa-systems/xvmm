@@ -14,8 +14,10 @@ export type Subject = {name: Str, program: List[Str], binds: List[Str], modules:
 ## of its own that holds the interface tap0 and the far end of it.
 export type Allowance = {kvm: Bool = true, network: Bool = false}
 
-## A running monitor. input is a descriptor of its standard input, wire one of
-## the far end of its network and api the socket of its API.
+## A running monitor. It can write only to dir; its output and its status are kept
+## next to it, where it cannot replace them. input is a descriptor of its
+## standard input, wire one of the far end of its network and api the socket of its
+## API.
 export type Session = {dir: Path, pid: Int, input: Int, wire: Int, api: Path}
 
 ## An API request. A null body sends none.
@@ -52,12 +54,15 @@ export pure start() -> Step { put("/actions", "{\"action_type\":\"InstanceStart\
 
 const POLL = 5ms
 
-# $0 is the case directory, $1 the runtime, $2 the program at the far end.
+# $0 is the directory of the harness, $1 the runtime, $2 the program at the far end.
 const NETWORK = "echo 1 > /proc/sys/net/ipv6/conf/default/disable_ipv6 && /sbin/ip tuntap add dev tap0 mode tap user 0 && /sbin/ip link set tap0 up || exit; "
 const FAR_END = "\"$1\" \"$2\" < \"$0/wire\" > \"$0/frames\" & shift 2; until [ -s \"$0/frames\" ]; do sleep 0.01; done; "
 # Nothing may depend on the file mode mask or use a descriptor it was not given.
 const ENDING = "umask 0; \"$@\" 9< /etc/passwd; echo $? > \"$0/status\""
 const IDENTITY = ["app_name", "firecracker_version", "vmm_version"]
+
+# Where the harness keeps what it needs for a monitor in dir.
+pure own(dir: Path) -> Path { fp"{dir}.run" }
 
 proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
   let binds = collect {
@@ -79,44 +84,46 @@ export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allow
   let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?]
   if allowance.network {
     let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
-    return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", dir.display(), @[path.display() for path in far], @sandbox])
+    return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", own(dir).display(), @[path.display() for path in far], @sandbox])
   }
-  launch(dir, ["/bin/sh", "-c", ENDING, dir.display(), @sandbox])
+  launch(dir, ["/bin/sh", "-c", ENDING, own(dir).display(), @sandbox])
 }
 
 ## Starts a monitor as open does, but without setting no_new_privs for it.
 export proc bare(subject: Subject, dir: Path, words: List[Str]) -> Result[Session, Error] {
   let binds = [@subject.binds, "/bin", "/bin", "/lib", "/lib", "/usr/lib", "/usr/lib", "/sbin", "/sbin", "/usr/bin", "/usr/bin"]
   let sandbox = ["/usr/bin/unshare", "-cmpfn", "--keep-caps", "--kill-child", "sh", (process.script_path()?.resolve()?.parent() / "bare.sh").display(), dir.display(), @binds, "--", "/usr/bin/env", "XSH_MODULE_PATH=/subject/src", @subject.program, @words]
-  launch(dir, ["/bin/sh", "-c", ENDING, dir.display(), @sandbox])
+  launch(dir, ["/bin/sh", "-c", ENDING, own(dir).display(), @sandbox])
 }
 
 proc launch(dir: Path, line: List[Str]) -> Result[Session] {
-  for name in ["status", "frames"] { (dir / name).remove(missing_ok: true) }
+  let place = own(dir)
+  place.mkdir()
+  for name in ["status", "frames"] { (place / name).remove(missing_ok: true) }
   let descriptors = collect {
     for name in ["input", "wire"] {
-      (dir / name).remove(missing_ok: true)
-      fs.mkfifo(dir / name, 0o600)
-      yield unix.open_fd(dir / name, write: true)?
+      (place / name).remove(missing_ok: true)
+      fs.mkfifo(place / name, 0o600)
+      yield unix.open_fd(place / name, write: true)?
     }
   }
   let command = process.command_argv(
     line[0], [line[0].split("/")[-1], @line[1..]],
-    stdin: dir / "input", stdout: dir / "console", stderr: dir / "errors", new_session: true,
+    stdin: place / "input", stdout: place / "console", stderr: place / "errors", new_session: true,
   )
   Ok(Session(dir:, pid: process.spawn(command)?.pid, input: descriptors[0], wire: descriptors[1], api: dir / "api.sock"))
 }
 
 ## Everything the guest printed.
-export proc console(session: Session) -> Result[Str, Error] { Ok((session.dir / "console").read_bytes()?.decode_lossy()) }
+export proc console(session: Session) -> Result[Str, Error] { Ok((own(session.dir) / "console").read_bytes()?.decode_lossy()) }
 
 ## Everything the monitor printed.
-export proc errors(session: Session) -> Result[Str, Error] { Ok((session.dir / "errors").read_bytes()?.decode_lossy()) }
+export proc errors(session: Session) -> Result[Str, Error] { Ok((own(session.dir) / "errors").read_bytes()?.decode_lossy()) }
 
 ## Waits for the end of the monitor; null means it still runs.
 export proc finished(session: Session, ms: Int) -> Result[Int?, Error] {
   let deadline = time.monotonic()? + ms * 1000000
-  let file = session.dir / "status"
+  let file = own(session.dir) / "status"
   while true {
     if file.exists()? {
       let text = file.read_text()?.trim()
@@ -133,7 +140,7 @@ export proc printed(session: Session, text: Str, ms = 20000) -> Result[Bool, Err
   let deadline = time.monotonic()? + ms * 1000000
   while time.monotonic()? < deadline {
     return Ok(true) when text in console(session)?
-    if (session.dir / "status").exists()? { return Ok(text in console(session)?) }
+    if (own(session.dir) / "status").exists()? { return Ok(text in console(session)?) }
     time.sleep(POLL)
   }
   Ok(false)
@@ -163,7 +170,7 @@ proc capture(session: Session, expected: List[Str]) -> Result[Str] {
   var frames: List[Str] = []
   while time.monotonic()? < deadline {
     # The first line says that the far end listens.
-    if (session.dir / "frames").exists()? { frames = (session.dir / "frames").read_text()?.lines()[1..] }
+    if (own(session.dir) / "frames").exists()? { frames = (own(session.dir) / "frames").read_text()?.lines()[1..] }
     if frames.len() >= expected.len() { break }
     time.sleep(POLL)
   }
@@ -184,7 +191,7 @@ proc connect(session: Session) -> Result[Int] {
   let deadline = time.monotonic()? + 5000000000
   while time.monotonic()? < deadline {
     if session.api.exists()? { if let Ok(fd) = unix.connect_stream(session.api, 1s) { return Ok(fd) } }
-    fail f"the monitor ended before it opened its API socket: {errors(session)?.trim()}" if (session.dir / "status").exists()?
+    fail f"the monitor ended before it opened its API socket: {errors(session)?.trim()}" if (own(session.dir) / "status").exists()?
     time.sleep(POLL)
   }
   fail "the API socket did not appear"
