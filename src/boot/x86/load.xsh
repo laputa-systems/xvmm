@@ -44,6 +44,7 @@ export proc load(ram: guest.Memory, description: machine.Machine, arguments: Str
   let loaded = image.load(kernel, ram)?
   let disk = if let path = source.initrd { load_disk(path, ram, loaded)? } else { null }
   guest.write(ram, layout.COMMAND_LINE, bytes.concat([line, bytes.zero(1)?]))
+  tables.write_acpi(ram, description.vcpus)
   let start = if let address = loaded.pvh_entry {
     Start(entry: processor.Pvh(tables.write_pvh(ram, disk)?), instruction: address)
   } else {
