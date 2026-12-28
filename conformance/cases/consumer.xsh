@@ -7,7 +7,8 @@ use laputa_result
 
 # What decides a case: tests of the pinned Laputa, by the backend they run with.
 # Laputa has fewer tests than there are cases, so some decide two.
-type Trial = {backend: Str, tests: List[Str], witness: laputa_result.Witness = laputa_result.Harness}
+enum Backend { COLD, RESTORED }
+type Trial = {backend: Backend, tests: List[Str], witness: laputa_result.Witness = laputa_result.Harness}
 
 const JOURNAL = "tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward"
 const ISOLATION = "tests/system/trust_guest.xsh::firecracker_restores_share_no_writable_state_or_identity"
@@ -17,8 +18,6 @@ const KEYS = [
   "changes_with_the_firecracker_binary", "changes_with_the_kernel", "changes_with_the_initramfs", "changes_with_the_guest_memory",
   "changes_with_the_harness_revision", "changes_with_the_host_cpu_model", "changes_with_the_host_kernel", "changes_with_the_kvm_module_parameters",
 ]
-const COLD = "firecracker"
-const RESTORED = "firecracker-restore"
 
 pure trial(name: Str) -> Result[Trial] {
   match name {
@@ -36,11 +35,6 @@ pure trial(name: Str) -> Result[Trial] {
 const MONITOR = "/laputa/.out/asterinas-firecracker/bin/firecracker"
 const DURATION = rx" [0-9.]+m?s$"
 const PATIENCE = 110000
-# The harness says that it waits five seconds for the API socket, but it counts
-# each try as eleven times its length, so a busy host can make a good monitor
-# late. A monitor that is late every time fails.
-const LATE = "API socket did not accept connections"
-const ATTEMPTS = 3
 # The root has no commands but busybox. Runs a program; if it fails or hangs, shows the ends of what its guests and
 # monitors said. All they write goes to memory, so that no disk delays them.
 const WATCHED = """busybox timeout 100 "$@"
@@ -83,7 +77,8 @@ busybox tr -d '\r' < /tmp/console | busybox grep ^LAPUTA_ASTERINAS_"""
 const ASTERINAS = """{"boot-source":{"kernel_image_path":"/files/asterinas.elf","initrd_path":"/files/laputa-initramfs.cpio.gz","boot_args":"console=ttyS0 earlycon loglevel=error i8042.exist rdinit=/init"},"drives":[{"drive_id":"laputa-root","path_on_host":"/tmp/root.ext2","is_root_device":true,"is_read_only":false}],"machine-config":{"vcpu_count":2,"mem_size_mib":1024}}"""
 
 # Runs a program in Laputa's root directory and returns its output and status.
-proc perform(kit: guest.Kit, backend: Str, words: List[Str], witness: laputa_result.Witness = laputa_result.Harness) -> Result[Str] {
+proc perform(kit: guest.Kit, backend: Backend, words: List[Str], witness: laputa_result.Witness = laputa_result.Harness) -> Result[Str] {
+  let choice = match backend { COLD => "firecracker", RESTORED => "firecracker-restore" }
   let mode = match witness { laputa_result.Harness => "watched", laputa_result.Restore => "restore", laputa_result.Isolation => "isolation" }
   let root = kit.dir / "root"
   let monitor = fp"{root}{MONITOR}"
@@ -94,7 +89,7 @@ proc perform(kit: guest.Kit, backend: Str, words: List[Str], witness: laputa_res
   }
   let variables = [
     "PATH=/host:/usr/bin:/bin:/sbin", "HOME=/tmp", "TMPDIR=/tmp", "XSH_HOST=/host/xsh", "XSH_ROOT=/xsh", "XSH_MODULE_PATH=/laputa:/xsh/core",
-    f"LAPUTA_VM_BACKEND={backend}",
+    f"LAPUTA_VM_BACKEND={choice}",
   ]
   let running = session.enclosed(kit.dir, [
     "/usr/bin/bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net", "--die-with-parent", "--clearenv",
@@ -122,11 +117,7 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   }
   let {backend, tests, witness} = trial(name)?
   let selection = collect { for id in tests { yield @["--exact-id", id] } }
-  var ending = ""
-  for _ in range(ATTEMPTS) {
-    ending = perform(kit, backend, ["/host/xsht", "test", "--jobs", "1", "--timeout", "240s", "--keep-temp", @selection], witness:)?
-    if LATE not in ending { break }
-  }
+  let ending = perform(kit, backend, ["/host/xsht", "test", "--jobs", "1", "--timeout", "240s", "--keep-temp", @selection], witness:)?
   laputa_result.check(ending, tests, witness)
   Ok(ending)
 }

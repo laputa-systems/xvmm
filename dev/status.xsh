@@ -2,10 +2,11 @@ use plan
 
 type Case = {transcript: List[Str]}
 type Frozen = {cases: Map[Case]}
-type Baseline = {plan: Str, inventory: Str}
+type Baseline = {plan: Str, inventory: Str, pytest_x86_64: Str, pytest_fixtures: Str}
 
 let manifest = p"conformance/plan.json"
 let inventory = p"conformance/upstream.tsv"
+let collection = p"conformance/pytest-x86_64.txt"
 let baseline = json.read(p"conformance/baseline.json")?.require_exact(Baseline)?
 proc verify_pin(file: Path, expected: Str) {
   fail f"baseline digest mismatch for {file}" unless expected == hash.sha256(file)?.hex()
@@ -13,6 +14,8 @@ proc verify_pin(file: Path, expected: Str) {
 
 verify_pin(manifest, baseline.plan)
 verify_pin(inventory, baseline.inventory)
+verify_pin(collection, baseline.pytest_x86_64)
+verify_pin(p"conformance/pytest-x86_64.sha256", baseline.pytest_fixtures)
 assert verify_pin(inventory, baseline.plan) is Err(_)
 let graph = json.read(manifest)?.require_exact(plan.Plan)?
 let ids = collect {
@@ -45,6 +48,27 @@ assert validate_row("x\treplay\tmissing", ids, {}) is Err(_)
 assert validate_row("x\tunknown\twhy", ids, {}) is Err(_)
 assert validate_row("x\texclude\twhy", ids, {x: true}) is Err(_)
 print f"Firecracker functions={seen.len()} {json.encode(counts)?}"
+proc validate_collection(collection: Path, seen: Map[Bool]) {
+  var nodes: Map[Bool] = {}
+  var collected: Map[Bool] = {}
+  var unavailable = 0
+  let DESELECTED = "DESELECTED "
+  for line in collection.lines()? {
+    let excluded = line.starts_with(DESELECTED)
+    let node = if excluded { line[DESELECTED.byte_len()..] } else { line }
+    fail f"duplicate pytest node {node}" if node in nodes
+    let function = f"tests/{node.split("[")[0].replace("::", with: ":")}"
+    fail f"pytest node outside inventory: {node}" unless function in seen
+    nodes[node] = true
+    collected[function] = true
+    if excluded { unavailable += 1 }
+  }
+  for entry in seen {
+    fail f"missing pytest function {entry.key}" unless entry.key in collected
+  }
+  print f"Firecracker x86_64 nodes={nodes.len()} deselected={unavailable}"
+}
+validate_collection(collection, seen)
 let frozen = json.read(p"conformance/expected.json")?.require(Frozen)?.cases
 assert "L-X86:API/refuse-uffd" in graph.units["snapshot"].cases
 assert frozen["L-X86:CONSUMER/linux-restore"].transcript != frozen["L-X86:CONSUMER/linux-isolation"].transcript
