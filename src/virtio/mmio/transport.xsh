@@ -79,9 +79,16 @@ pure selected_queue(transport: Transport) -> ring.Queue? {
 
 pure quiet(transport: Transport) -> Written { {transport, event: Nothing} }
 
-pure low(before: Int, value: Int) -> Int { before / PAGE * PAGE + value }
+pure low(before: Int, value: Int) -> Int {
+  let previous = ((before % PAGE) + PAGE) % PAGE
+  before - previous + value
+}
 
-pure high(before: Int, value: Int) -> Int { before % PAGE + value * PAGE }
+pure high(before: Int, value: Int) -> Int {
+  let previous = ((before % PAGE) + PAGE) % PAGE
+  let signed = if value >= 2147483648 { value - PAGE } else { value }
+  signed * PAGE + previous
+}
 
 pure configure(transport: Transport, offset: Int, value: Int) -> Transport {
   guard let queue = selected_queue(transport) else { return transport }
@@ -89,11 +96,11 @@ pure configure(transport: Transport, offset: Int, value: Int) -> Transport {
     56 => {...queue, size: value % 65536}
     68 => {...queue, ready: value == 1}
     128 => {...queue, descriptors: low(queue.descriptors, value)}
-    132 => {...queue, descriptors: high(queue.descriptors, value % 2147483648)}
+    132 => {...queue, descriptors: high(queue.descriptors, value)}
     144 => {...queue, driver: low(queue.driver, value)}
-    148 => {...queue, driver: high(queue.driver, value % 2147483648)}
+    148 => {...queue, driver: high(queue.driver, value)}
     160 => {...queue, device: low(queue.device, value)}
-    164 => {...queue, device: high(queue.device, value % 2147483648)}
+    164 => {...queue, device: high(queue.device, value)}
     else => queue
   }
   {...transport, queues: [if index == transport.selected { changed } else { transport.queues[index] } for index in range(transport.queues.len())]}
