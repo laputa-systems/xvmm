@@ -34,8 +34,8 @@ export pure prepare(device: Int, count: Int, kind: Int, sector: Int) -> Result[L
   Ok([probe.copy(at, bytes.concat([bytes.pack_le(kind, 4)?, bytes.zero(4)?, bytes.pack_signed(sector, 8, "little")?])), probe.write(at + 16, 238, width: 1)])
 }
 
-## Puts a request into the ring without a notification.
-export pure queue(device: Int, count: Int, request: Request) -> Result[List[probe.Op], Error] {
+## Writes the chain of a request without offering it to the device.
+export pure describe(device: Int, count: Int, request: Request) -> Result[List[probe.Op], Error] {
   let at = header(device, count)
   var buffers = [virtio.Buffer(address: at, length: 16)]
   if request.kind != FLUSH { buffers += [virtio.Buffer(address: request.address, length: request.length, writable: request.kind != WRITE)] }
@@ -43,8 +43,12 @@ export pure queue(device: Int, count: Int, request: Request) -> Result[List[prob
   Ok([
     @prepare(device, count, request.kind, request.sector)?,
     @virtio.chain(device, slot(count), buffers)?,
-    @virtio.offer(device, count, slot(count)),
   ])
+}
+
+## Puts a request into the ring without a notification.
+export pure queue(device: Int, count: Int, request: Request) -> Result[List[probe.Op], Error] {
+  Ok([@describe(device, count, request)?, @virtio.offer(device, count, slot(count))])
 }
 
 ## Reports the used entry and the status of the count-th request.

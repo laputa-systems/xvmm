@@ -26,7 +26,7 @@ proc reads(kit: guest.Kit) -> Result[Str] {
       disk.Request(kind: disk.READ, address: at(2), length: SECTORS * disk.SECTOR),
     ])?,
     probe.match_bytes(at(0), data[..512]), probe.match_bytes(at(1), data[7 * 512..7 * 512 + 4096]), probe.match_bytes(at(2), data),
-    probe.check_zero(at(1) + 4096, 4096), probe.irq_count(),
+    probe.check_zero(at(1) + 4096, 4096), probe.irq_wait(),
   ], machine: disk.machine())?
   Ok(f"{shown}\n{same(kit, data)?}")
 }

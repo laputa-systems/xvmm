@@ -24,7 +24,7 @@ pure features(leaves: List[Leaf]) -> Result[Bytes] {
 }
 
 const LEAVES = [
-  Leaf(function: 0, eax: 16, ebx: 1752462657, ecx: 1145913699, edx: 1769238117), Leaf(function: 1, eax: 8392466, ebx: 2048, ecx: 4143460867, edx: 395049983),
+  Leaf(function: 0, eax: 16, ebx: 1752462657, ecx: 1145913699, edx: 1769238117), Leaf(function: 1, eax: 8392466, ebx: 2048, ecx: 4277678595, edx: 395049983),
   Leaf(function: 7, ebx: 563909545, ecx: 4196106, edx: 16), Leaf(function: 7, index: 1, eax: 48), Leaf(function: 2147483649, ecx: 1983, edx: 802421759),
 ]
 
@@ -115,8 +115,8 @@ match args[0] {
     print f"same {told.done(format.require_features(saved, saved))}"
     for {name, leaf} in [
       {name: "vendor", leaf: {...LEAVES[0], ebx: 1970169159}}, {name: "highest leaf", leaf: {...LEAVES[0], eax: 13}},
-      {name: "leaf 1 ecx", leaf: {...LEAVES[1], ecx: 4143460866}}, {name: "leaf 1 edx", leaf: {...LEAVES[1], edx: 395049982}},
-      {name: "leaf 1 identity", leaf: {...LEAVES[1], eax: 0, ebx: 0}}, {name: "OSXSAVE", leaf: {...LEAVES[1], ecx: 4143460867 - 134217728}},
+      {name: "leaf 1 ecx", leaf: {...LEAVES[1], ecx: 4277678594}}, {name: "leaf 1 edx", leaf: {...LEAVES[1], edx: 395049982}},
+      {name: "leaf 1 identity", leaf: {...LEAVES[1], eax: 0, ebx: 0}}, {name: "OSXSAVE", leaf: {...LEAVES[1], ecx: 4277678595 - 134217728}},
       {name: "more in leaf 1", leaf: {...LEAVES[1], ecx: 4294967295, edx: 4294967295}},
       {name: "leaf 7 ebx", leaf: {...LEAVES[2], ebx: 563909544}}, {name: "leaf 7 ecx", leaf: {...LEAVES[2], ecx: 4196104}}, {name: "leaf 7 edx", leaf: {...LEAVES[2], edx: 0}},
       {name: "leaf 0x80000001 ecx", leaf: {...LEAVES[4], ecx: 1982}}, {name: "leaf 0x80000001 edx", leaf: {...LEAVES[4], edx: 802421758}},

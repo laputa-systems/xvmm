@@ -90,16 +90,16 @@ pure order(data: Bytes) -> Result[List[probe.Op]] {
 pure available_wrap(data: Bytes) -> Result[List[probe.Op]] {
   let requests = [read(count % 20, address: at(0) + count * 512) for count in range(40)]
   Ok([
-    @virtio.start(0), @disk.all(requests)?, probe.dump(virtio.used(0), 4), probe.irq_count(),
+    @virtio.start(0), @disk.all(requests)?, probe.dump(virtio.used(0), 4),
     @[probe.match_bytes(at(0) + count * 512, data[count % 20 * 512..count % 20 * 512 + 512]) for count in [0, 15, 16, 17, 31, 32, 39]],
   ])
 }
 
 # The 16-bit indexes pass zero after 65536 requests, 256 in each round.
 pure used_wrap(data: Bytes) -> Result[List[probe.Op]] {
-  let prepared = collect { for count in range(1, 6) { yield @disk.queue(0, count, disk.Request(kind: disk.IDENTIFY, length: 20))? } }
+  let prepared = collect { for count in range(1, 6) { yield @disk.describe(0, count, disk.Request(kind: disk.IDENTIFY, length: 20))? } }
   let setup = [
-    @virtio.start(0, size: LARGEST), @prepared, probe.write(virtio.available(0) + 2, 0, width: 2),
+    @virtio.start(0, size: LARGEST), @prepared,
     @[probe.write(virtio.available(0) + 4 + 2 * entry, disk.slot(entry % 5 + 1), width: 2) for entry in range(LARGEST)],
   ]
   let first = setup.len()

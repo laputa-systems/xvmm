@@ -198,7 +198,7 @@ proc restored(kit: guest.Kit) -> Result[Str] {
   let data = filled(kit)?
   capture.cycle(kit, [
     @bus.start(), @bus.perform(1, disk.Request(kind: disk.READ))?, probe.irq_wait(vector: VECTOR), bus.mask(1, 1, true),
-    @bus.perform(2, disk.Request(kind: disk.READ, sector: 1, address: at(1)))?, bus.pending(1), @capture.point(),
+    @bus.perform(2, disk.Request(kind: disk.READ, sector: 1, address: at(1)))?, probe.pause(20), bus.pending(1), @capture.point(),
     probe.read(bus.space(0)), @bus.by_port(1), bus.state(1), probe.read(bus.register(1, 24), width: 2), probe.read(bus.register(1, 28), width: 2),
     probe.irq_count(vector: VECTOR), bus.pending(1), bus.mask(1, 1, false), probe.irq_wait(vector: VECTOR, count: 2), bus.pending(1),
     @bus.perform(3, disk.Request(kind: disk.READ, sector: 2, address: at(2)))?, probe.irq_wait(vector: VECTOR, count: 3),

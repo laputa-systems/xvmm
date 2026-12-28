@@ -395,8 +395,12 @@ proc quiescence(kit: guest.Kit) -> Result[Str] {
       yield virtio.notify(0, 0)
       yield probe.wait_same(virtio.available(0) + 2, virtio.used(0) + 2)
       yield @disk.outcome(0, index)
+      yield probe.irq_wait(count: index, ms: 10000)
       yield probe.run_cpu(1, at(40), 1000)
       yield probe.pause(2)
+      # The other processor takes no new work before it finished the last.
+      yield probe.write(at(48), index * 1000, width: 8)
+      yield probe.wait_same(at(40), at(48), width: 8, ms: 10000)
     }
   }
   # What the guest prints goes to the first monitor up to the snapshot and to the second after it.
