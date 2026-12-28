@@ -33,11 +33,19 @@ driver.offer(ram, 0, [0, 1], size: 2)
 let dropped = nic.notify(model, [driver.queue(size: 2), blank], ram, 0)?
 assert dropped.device.received.is_empty() and dropped.device.rx_chains.is_empty()
 assert driver.used(ram, 0, 2, size: 2)? == "2 [0:0 1:0]"
+driver.chain(ram, 0, [
+  driver.Piece(address: driver.DATA, length: 44, writable: true),
+  driver.Piece(address: driver.DATA + 44, length: 44, writable: true),
+])
+driver.offer(ram, 2, [0], size: 2)
+let exhausted = nic.notify(model, dropped.queues, ram, 0)?
+assert exhausted.device.received.is_empty() and exhausted.device.rx_chains.is_empty()
+assert driver.used(ram, 2, 1, size: 2)? == "3 [0:0]"
 driver.descriptor(ram, 0, driver.DATA, 64, flags: driver.DEVICE_WRITES)
 driver.descriptor(ram, 1, driver.DATA + 64, 64, flags: driver.DEVICE_WRITES)
-driver.offer(ram, 2, [0, 1], size: 2)
-let merged = nic.notify(model, dropped.queues, ram, 0)?
-assert driver.used(ram, 2, 2, size: 2)? == "4 [0:64 1:64]"
+driver.offer(ram, 3, [0, 1], size: 2)
+let merged = nic.notify(model, exhausted.queues, ram, 0)?
+assert driver.used(ram, 3, 2, size: 2)? == "5 [0:64 1:64]"
 assert guest.read(ram, driver.DATA, 128)? == bytes.concat([frame[..10], b"\x02\x00", frame[12..]])
 print "network merged RX saturation and recovery passed"
 let path = fp"{env.get("HOME")?}/.s/service-{random.secure_bytes(8)?.hex()}"
@@ -62,6 +70,11 @@ driver.descriptor(ram, 0, driver.DATA, 128)
 driver.offer(ram, 0, [0])
 let pending = nic.notify(nic.Nic(interface:, tap:, accepted: 0), [blank, driver.queue()], ram, 1)?
 assert pending.device.pending_chain != null and pending.queues[1].next_used == 0
+for terminal in ["error", "hangup", "invalid"] {
+  let idle = nic.Nic(interface:, tap:, accepted: 0)
+  assert nic.ready(idle, [blank, blank], ram, tap, [terminal]) is Err(_)
+  assert nic.ready(pending.device, pending.queues, ram, tap, [terminal]) is Err(_)
+}
 while sent > 0 {
   let drained = unix.read_fd(peer, 65536)?
   assert !drained.is_empty()
