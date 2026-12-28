@@ -75,11 +75,11 @@ What costs others the most time:
 
 What the reference does that its transcripts do not explain. Numbers are hexadecimal where they start with 0x.
 
-**boot-x86.** `asterinas`, `smp2` and `smp4` need ACPI tables in RAM before the kernel starts. The reference puts the RSDP at 0xe0000, where Linux looks for it, and names it in `rsdp_paddr` of the PVH start info and in `acpi_rsdp_addr` of the boot parameters. An XSDT, FADT, MADT and DSDT belong between 0x9fc00 and 0xe0000, which the memory map already calls reserved; the cases compare that map, so keep it. The MADT lists one local APIC per processor and the I/O APIC at 0xfec00000 with base 0. Every checksum must be right.
+**boot-x86.** `asterinas`, `smp2` and `smp4` need ACPI tables in RAM before the kernel starts. The reference puts the RSDP at 0xe0000 (`layout.SYSTEM_END`), where a PVH guest looks for it, and names it in `acpi_rsdp_addr` of the boot parameters. An XSDT, FADT, MADT and DSDT belong between 0x9fc00 and 0xe0000, which the memory map already calls reserved; the cases compare that map, so keep it. The MADT lists one local APIC per processor and the I/O APIC at 0xfec00000 with base 0. Every checksum must be right. With ACPI, Linux finds the first serial port only through the DSDT, which therefore describes COM1 and the keyboard controller in AML as the reference does; without them the console stays silent.
 
-**serial-irq.** Interrupt identification keeps reporting 0xc2 on every read until the driver writes data or turns the interrupt off; reading does not acknowledge it. Line control starts at 3.
+**serial-irq.** The transmitter interrupt is latched. While it is enabled, a written byte or a write of the enable register sets it; reading the interrupt identification returns it once and clears it; turning it off does not clear it. The probe prints every result over the same port, which sets it again. Line control starts at 3.
 
-**memory-queue.** A malformed queue never fails the machine. The specification's checks come first: size a power of two up to the maximum, descriptor table aligned to 16, driver ring to 2, device ring to 4, all in RAM. Indexes count modulo 65536. Publish the used entry before the index, with `fence` between them, and read the available index before the ring entry.
+**memory-queue.** A malformed queue never fails the machine. The specification's checks come first: size a power of two up to the maximum, descriptor table aligned to 16, driver ring to 2, device ring to 4, all in RAM. Indexes count modulo 65536. Publish the used entry before the index, with `fence` between them, and read the available index before the ring entry. After asking for a notification, look at the available index once more: a request published just before would otherwise wait for ever.
 
 **api.** Status codes and bodies are compared by status, schema and whether `fault_message` is there, not by its words. Errors of the HTTP layer are 400 with another body than `fault_message`. Requests arrive in pieces of any size, and several may arrive at once. Kernel, initial disk and drive files are opened when they are configured, and a missing one is refused then. A configuration file without `machine-config` gets 1 processor and 128 MiB; without `drives` it is refused; duplicate fields are refused. A second drive with the same ID replaces the first; two root drives are refused. The exit status is 152 for a bad configuration, 153 for bad arguments and 134 for a bad `--id`. The socket file exists already: refuse to start. A failed snapshot load after its body was understood answers 400 and ends the monitor with status 1.
 
@@ -95,7 +95,7 @@ What the reference does that its transcripts do not explain. Numbers are hexadec
 
 **pci.** The host bridge at 0:0 has ID 0x0d578086, the first device sits at 0:1.0 with ID 0x10421af4. BAR 0 has 64 bits and 0x80000 bytes: common configuration at 0, ISR at 0x2000, device configuration at 0x4000, notification at 0x6000 with multiplier 4, MSI-X table at 0x8000 and pending bits at 0x48000. Capabilities are at 0x40, 0x50, 0x60, 0x70 and 0x84, MSI-X at 0x98. The BAR moves when decoding is turned on again. A masked vector sets its pending bit and is sent when it is unmasked.
 
-**snapshot.** A running machine cannot be saved, and a loaded one stays paused unless the request resumes it. Write both files under new names, sync them and rename, so that a crash leaves the old pair whole; the reference does not do this. Files are readable by their owner only. A state names its memory by digest. Refuse a FIFO or device as input without waiting for it.
+**snapshot.** A running machine cannot be saved, and a loaded one stays paused unless the request resumes it. Write both files under new names, sync them and rename, so that a crash leaves the old pair whole; the reference does not do this. Files are readable by their owner only. A state names its memory by digest. `kvm.supported_cpuid` returns the entries without the 8-byte header that `require_features` expects. Refuse a FIFO or device as input without waiting for it. The machine a state describes is as hostile as a request: check it against the same limits.
 
 **integration.** Every end of the monitor closes its devices, removes its socket and leaves no process. The API must stay responsive while the guest runs.
 
@@ -114,8 +114,21 @@ bootstrap/buildlib-tasks dev/lanes.xsh publish
 
 - Claim every unit that is ready and give each its own agent: the output of `claim`, this file and nothing else. A unit is ready when all cases of the units it needs count.
 - `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
-- The reviewer is another agent with a fresh context. Give it the lane's diff, this file and the contract, and ask for defects and for the entries of "What does not count". Write its report to a file and approve only when nothing important is open. The approval covers exactly that content; any further edit needs a new one.
+- The reviewer is another agent with a fresh context in a checkout of the lane. Give it the diff and [the questions below](#reviewing-a-lane). An inexpensive model is enough; ask a stronger one about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself, let the lane's agent fix the real ones, write the report to a file and approve only when nothing important is open. The approval covers exactly that content; any further edit needs a new one.
 - Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.
 - A lane that lost a case others had earned is refused. On a loaded host look at the `grade` output twice before you blame the lane.
 - When a lane reports that a shared contract, `src/lifecycle` or a case is wrong, fix it in this clone on top of the published main, commit, and run `epoch`. It refuses to lose a case.
 - After two rounds without a gain hand the unit to a stronger agent with the reports so far. After a third, park it with the reason.
+
+## Reviewing a lane
+
+All cases of a lane pass before it is reviewed, so look for what no case shows. Read this file, the `##` contracts of the changed files, their callers and what the cases of the unit already prove. For every changed function ask:
+
+- Which value can a hostile guest, client or file put here, including the largest and those of 2^63 and more? Which kind of error comes out, and is it the one the contract names?
+- What happens when the guest changes memory or an index between two steps? Can a wakeup be lost? Is the order of memory operations that of the reference?
+- Is every loop and every allocation bounded?
+- Does an error path leave something open or half written?
+- Does the behavior follow from the source of the reference, or only from what the test guest happens to print?
+- Does a line exist only because a case expects it, or does the change do anything of "What does not count"?
+
+Report defects as important or minor, each with its line, the input or the order of events that shows it, and the smallest fix. Then list what you checked and found right. Do not report style, and do not invent defects to fill a list.
