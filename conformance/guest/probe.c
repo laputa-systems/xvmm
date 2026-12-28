@@ -220,7 +220,15 @@ static int run(volatile struct operation *o, u64 *next) {
     case PRINT: for (u64 i = 0; i < b; i++) put(script.blob[a + i]); put('\n'); break;
     case READ: label(tag); hex(load(a, width), 2 * width); put('\n'); break;
     case WRITE: store(a, b, width); break;
-    case IN: { u32 v = in(a, width); label(tag); hex(v, 2 * width); put('\n'); break; }
+    case IN: {
+        u32 v[4];
+        int times = b ? b & 3 : 1;
+        for (int i = 0; i < times; i++) v[i] = in(a, width);
+        label(tag);
+        for (int i = 0; i < times; i++) { if (i) put(' '); hex(v[i], 2 * width); }
+        put('\n');
+        break;
+    }
     case OUT: out(a, b, width); break;
     case DUMP: label(tag); for (u64 i = 0; i < b; i++) hex(*(volatile u8 *)(a + i), 2); put('\n'); break;
     case COPY: for (u64 i = 0; i < c; i++) *(volatile u8 *)(a + i) = script.blob[b + i]; break;

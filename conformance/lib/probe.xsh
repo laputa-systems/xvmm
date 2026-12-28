@@ -30,8 +30,8 @@ export pure read(address: Int, width = 4) -> Op { Op(code: 2, width:, a: address
 ## Writes memory or a device register.
 export pure write(address: Int, value: Int, width = 4) -> Op { Op(code: 3, width:, a: address, b: value) }
 
-## Reads an I/O port.
-export pure port_in(port: Int, width = 1) -> Op { Op(code: 4, width:, a: port) }
+## Reads a port, up to three times before anything is printed.
+export pure port_in(port: Int, width = 1, times = 1) -> Op { Op(code: 4, width:, a: port, b: times) }
 
 ## Writes an I/O port.
 export pure port_out(port: Int, value: Int, width = 1) -> Op { Op(code: 5, width:, a: port, b: value) }

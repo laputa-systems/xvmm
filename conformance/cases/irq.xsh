@@ -54,14 +54,15 @@ proc cancelled(kit: guest.Kit) -> Result[Str] {
 
 ## Plays a case.
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  # Each result printed is itself sent over the port, so a read has to follow another at once.
+  let identify = probe.port_in(register(2), times: 3)
   match name {
     "delivery" => guest.play(kit, [
       probe.route(SERIAL_LINE), probe.port_out(register(4), 8), probe.irq_count(), probe.port_out(register(1), TRANSMIT), probe.irq_wait(),
       probe.port_out(register(1), 0), probe.timer(100000, vector: 80), probe.irq_wait(vector: 80), probe.irq_count(vector: 80),
     ])
     "ack" => guest.play(kit, [
-      probe.port_in(register(2)), probe.port_out(register(1), TRANSMIT), probe.port_in(register(2)), probe.port_in(register(2)),
-      probe.port_out(register(0), 10), probe.port_in(register(2)), probe.port_in(register(2)), probe.port_out(register(1), 0), probe.port_in(register(2)),
+      identify, probe.port_out(register(1), TRANSMIT), identify, probe.port_out(register(0), 10), identify, probe.port_out(register(1), 0), identify, identify,
     ])
     "timer" => guest.play(kit, [
       probe.tsc(probe.SCRATCH), probe.timer(100000, periodic: true), probe.irq_wait(count: 50), probe.tsc(probe.SCRATCH + 8),
