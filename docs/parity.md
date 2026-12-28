@@ -40,7 +40,7 @@ Each family expands into individually frozen case IDs with positive and negative
 
 ### API configuration before snapshot load
 
-Firecracker records its pre-boot path before applying a configuration request, so it refuses a later snapshot load even after a configuration request failed. XVMM records a configuration only when the request was accepted and changed the machine description; a rejected request has no effect and leaves a later load eligible. No frozen case distinguishes the two, and a successful configuration write still refuses a load.
+Firecracker records its pre-boot path before applying a configuration request that reaches its controller, so it refuses a later snapshot load even after the request failed there. XVMM records a configuration when a configuring write is accepted, even when the resulting machine description is unchanged; a rejected request has no effect and leaves a later load eligible. No frozen case distinguishes the two, and an accepted configuration write still refuses a load.
 
 ### Security and durability invariants
 

@@ -13,6 +13,12 @@ export enum Entry { Pvh(Int), Linux(Int) }
 
 const CPUID_ENTRY = 40
 const FAST_STRINGS = 1
+# CPUID leaf 0 reports the vendor AuthenticAMD (0x68747541, 0x444d4163, 0x69746e65).
+const AMD_VENDOR_EBX = 1752462657
+const AMD_VENDOR_ECX = 1145913699
+const AMD_VENDOR_EDX = 1769238117
+# CPUID.7.0:EDX bit 29 (0x20000000) enumerates the IA32_ARCH_CAPABILITIES MSR.
+const ARCH_CAPABILITIES = 536870912
 const MTRR_ENABLED_WRITE_BACK = 2054
 const PRESENT_WRITABLE = 3
 const LARGE_PAGE = 128
@@ -81,8 +87,19 @@ export pure registers(entry: Entry, instruction: Int) -> Result[Bytes, Error] {
   Ok(bytes.concat([@[bytes.pack_le(value, 8)? for value in numbers], bytes.zero(64)?, bytes.pack_le(instruction, 8)?, bytes.pack_le(2, 8)?]))
 }
 
-## The features KVM offers, with the identity of one of count processors.
+## The features KVM offers, with the identity of one of count processors. On an
+## AMD host the IA32_ARCH_CAPABILITIES bit of CPUID.7.0:EDX (0x20000000) is
+## cleared, as the reference's AMD CPUID normalization does: KVM sets the bit
+## but the MSR is not available on AMD hardware.
 export pure features(supported: Bytes, id: Int, count: Int) -> Result[Bytes, Error] {
+  var amd = false
+  for at in range(supported.len() / CPUID_ENTRY) {
+    let entry = supported[at * CPUID_ENTRY..(at + 1) * CPUID_ENTRY]
+    if bytes.unpack_le(entry, 4)? == 0 {
+      amd = bytes.unpack_le(entry, 4, 16)? == AMD_VENDOR_EBX and bytes.unpack_le(entry, 4, 20)? == AMD_VENDOR_ECX and bytes.unpack_le(entry, 4, 24)? == AMD_VENDOR_EDX
+      break
+    }
+  }
   let entries = collect {
     for index in range(supported.len() / CPUID_ENTRY) {
       let entry = supported[index * CPUID_ENTRY..(index + 1) * CPUID_ENTRY]
@@ -91,6 +108,8 @@ export pure features(supported: Bytes, id: Int, count: Int) -> Result[Bytes, Err
         yield wire.splice(entry, 17, bytes.from_ints([8, count, id])?)?
       } else if leaf == 11 {
         yield wire.put(entry, 24, id, 4)?
+      } else if leaf == 7 and bytes.unpack_le(entry, 4, 4)? == 0 and amd {
+        yield wire.put(entry, 24, bytes.unpack_le(entry, 4, 24)?.clear_bits(ARCH_CAPABILITIES), 4)?
       } else {
         yield entry
       }

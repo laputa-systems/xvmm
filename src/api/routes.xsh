@@ -11,11 +11,11 @@ use lifecycle.log
 export enum Phase { Configuring, Running, Paused }
 
 ## All the API knows. machine is final once the phase leaves Configuring.
-## configured records that a configuring request was accepted and changed the
-## machine description: a snapshot load is refused afterwards. Firecracker
-## records its boot-path flag before applying a request, so it also refuses a
-## load after a failed configuration request; XVMM leaves a rejected request
-## with no effect and records nothing.
+## configured records that a configuring write was accepted, even when the
+## resulting description is unchanged: a snapshot load is refused afterwards.
+## Firecracker records its boot-path flag before applying a request that
+## reaches its controller, so it also refuses a load after a failure there;
+## XVMM leaves a rejected request with no effect and records nothing.
 export type Control = {id: Str, phase: Phase, machine: machine.Machine, configured: Bool = false}
 
 ## PUT /snapshot/create.
