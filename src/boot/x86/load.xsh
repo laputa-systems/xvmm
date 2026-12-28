@@ -7,6 +7,7 @@ use contracts.errors
 use contracts.layout
 use contracts.machine
 use contracts.wire
+use host.files
 use memory.guest
 
 const COPY = 4194304
@@ -25,7 +26,7 @@ proc copy(file: FsFile, ram: guest.Memory, address: Int, size: Int) {
 }
 
 proc load_disk(path: Path, ram: guest.Memory, kernel: image.Image) -> Result[tables.Disk] {
-  let file = fs.open_file(path, writable: false)?
+  let file = files.open(path)?
   defer file.close()?
   let length = file.size()?
   let address = tables.disk_address(ram, kernel, length)?
@@ -38,7 +39,7 @@ export proc load(ram: guest.Memory, description: machine.Machine, arguments: Str
   guard let source = description.boot else { return Err(errors.VmmError.State("the boot source is missing")) }
   let line = bytes.from_text(arguments)
   return Err(errors.VmmError.Invalid("the kernel command line is too long")) if line.len() >= layout.COMMAND_LINE_MAX
-  let kernel = fs.open_file(source.kernel, writable: false)?
+  let kernel = files.open(source.kernel)?
   defer kernel.close()?
   let loaded = image.load(kernel, ram)?
   let disk = if let path = source.initrd { load_disk(path, ram, loaded)? } else { null }

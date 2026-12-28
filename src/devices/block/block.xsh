@@ -21,7 +21,8 @@ export type Block = {drive: machine.Drive, file: FsFile, sectors: Int}
 ## The device after serving its queues, and the queues whose driver wants an interrupt.
 export type Served = {device: Block, queues: List[ring.Queue], interrupts: List[Int]}
 
-## Opens the host side of the device. Nothing the guest does can open more.
+## Opens the host side of the device with host.files. Nothing the guest does can
+## open more.
 export proc open(_configuration: machine.Drive) -> Result[Block, Error] {
   Err(errors.VmmError.Unsupported("block devices"))
 }
