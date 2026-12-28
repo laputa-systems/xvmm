@@ -7,6 +7,7 @@ let runtime = applet.current_exe()?
 let modules = controller / "tools/hillclimb"
 if args != ["status"] {
   witness.controls()
+  run --timeout=15s $runtime conformance/review-controls.xsh
   cd (controller) {
     run --timeout=30s $runtime tools/hillclimb/test.xsh
     env ({GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1"}) {

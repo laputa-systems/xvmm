@@ -101,23 +101,28 @@ What the reference does that its transcripts do not explain. Numbers are hexadec
 
 ## For the coordinator
 
-`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Then have the evaluator reviewed and approve it with `approve evaluator COMMIT REVIEWER FILE`; `claim` refuses to open a lane under an evaluator nobody approved, also after an `epoch` that changed it. `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` checks all of this and the grader's own controls.
+`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Commit that public line in the disposable clone, then repeat `init`. Never copy a trial key into a real campaign.
+
+Run `review evaluator` and give the reviewer its output and the corresponding evaluator tree from the trust repository. The three hashes are the base, head and evaluator. For evaluator approval all three are the evaluator commit. Require the reviewer to return that exact line first, followed by their findings. Check the author and reviewer IDs against the agent sessions outside the checkout and save the report unchanged. Run `approve evaluator AUTHOR REVIEWER FILE`. The coordinator attests to their identities. The signature alone cannot authenticate a worker sharing the coordinator's account.
+
+Version 2 stores one signed review bundle under `store.git/reviews/v2`. Older approvals cannot establish the exact base and head. Keep them for comparison and obtain new reviews. A changed evaluator requires fresh approval. Claims require every case in the unit to be frozen. Run `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` to check the controller and grader before dispatch.
 
 ```sh
 bootstrap/buildlib-tasks dev/lanes.xsh status
 bootstrap/buildlib-tasks dev/lanes.xsh claim api
 bootstrap/buildlib-tasks dev/lanes.xsh grade api
-bootstrap/buildlib-tasks dev/lanes.xsh approve api COMMIT REVIEWER .work/tmp/review-api.md
+bootstrap/buildlib-tasks dev/lanes.xsh review api
+bootstrap/buildlib-tasks dev/lanes.xsh approve api AUTHOR REVIEWER .work/tmp/review-api.md
 bootstrap/buildlib-tasks dev/lanes.xsh land api
 bootstrap/buildlib-tasks dev/lanes.xsh publish
 ```
 
 - Claim every unit that is ready and give each its own agent: the output of `claim`, this file and nothing else. A unit is ready when all cases of the units it needs count.
 - `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
-- The reviewer is another agent with a fresh context in a checkout of the lane. Give it the diff and [the questions below](#reviewing-a-lane). An inexpensive model is enough; ask a stronger one about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself, let the lane's agent fix the real ones, write the report to a file and approve only when nothing important is open. COMMIT is what the reviewer read: `approve` signs only when the lane still changes exactly that. Any further edit needs another look.
+- Give a fresh reviewer the output of `review UNIT`, a checkout at that head, the diff from the named base and [the questions below](#reviewing-a-lane). Ask a stronger reviewer about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself and have the writer fix confirmed defects. Approve only after the reviewer returns the exact header and a report with no important findings open. Every rebase or edit requires a fresh review.
 - Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.
 - A lane that lost a case others had earned is refused. On a loaded host look at the `grade` output twice before you blame the lane. `land` names the cases that only passed when repeated as `unsteady`; play such a case ten times and find the race before the next lane builds on it.
-- When a lane reports that a shared contract, `src/lifecycle` or a case is wrong, fix it in this clone on top of the published main, commit, have the change reviewed, and run `approve epoch COMMIT REVIEWER FILE` and `epoch`. It refuses to lose a case. When it changed the evaluator, approve that as well.
+- For shared contracts, `src/lifecycle` or case corrections, commit the fix on top of published main, merge the landed history, run `review epoch`, obtain the review and run `approve epoch AUTHOR REVIEWER FILE` and `epoch`. It refuses to lose a case. Review and approve the new evaluator as well.
 - After two rounds without a gain hand the unit to a stronger agent with the reports so far. After a third, park it with the reason.
 
 ## Reviewing a lane

@@ -4,9 +4,9 @@
 ##!   status                     what counts, what is claimed and what is ready
 ##!   claim UNIT                 give the unit a lane, .work/wt/UNIT on lane/UNIT
 ##!   grade UNIT                 grade the lane as landing would, without effect
-##!   approve WHAT COMMIT REVIEWER FILE
-##!                              sign the review in FILE. COMMIT is what was reviewed
-##!                              and WHAT the lane's unit, epoch or evaluator
+##!   review WHAT                print the report header for a unit, epoch or evaluator
+##!   approve WHAT AUTHOR REVIEWER FILE
+##!                              sign the independent review in FILE
 ##!   land UNIT                  move the lane to main, grade it and advance main
 ##!   release UNIT               give up a claim; the lane stays
 ##!   epoch                      adopt HEAD with another evaluator or other shared files
@@ -37,7 +37,7 @@ const SAVED = ["base", "evaluator", "state", "report"]
 const ATTEMPTS = 2
 # The unit whose cases prove the first landing.
 const FIRST = "host"
-const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve WHAT COMMIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
+const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | review WHAT | approve WHAT AUTHOR REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
 
 let root = process.script_path()?.resolve()?.parent().parent()
 let state = fp"{env.get_or("XVMM_STATE", f"{env.get("HOME")?}/.local/state/xvmm")?}"
@@ -168,13 +168,17 @@ proc align(unit: Str) -> Result[Str] {
 proc begin(unit: Str) {
   require_evaluator()
   let place = lane(unit)?
+  let manifest = run.text git -C $trust show HEAD:plan.json
+  let scope = json.decode(manifest)?.require(Plan)?.units[unit]
+  let rows = graded(revision(store, MAIN)?)?
+  let blocked = [f"{row.profile}:{row.id}" for row in rows if row.outcome == "blocked" and f"{row.profile}:{row.id}" in scope.cases]
+  fail f"{unit} needs frozen cases: {blocked.join(" ")}" unless blocked.is_empty()
   let _ = hold(unit)?
   if ! place.exists()? {
     run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
     run git -C $root worktree add --quiet -b f"lane/{unit}" $place $LANDED
   }
-  let scope = json.read(root / "conformance/plan.json")?.require(Plan)?.units[unit]
-  let passed = natives(revision(store, MAIN)?)?
+  let passed = [f"{row.profile}:{row.id}" for row in rows if row.outcome == "native"]
   print f"unit {unit}"
   print f"tree {place}"
   print f"may change {scope.paths.join(" ")}"
@@ -203,15 +207,10 @@ proc tell(unit: Str, delta: Delta) {
 
 proc grade(unit: Str) { tell(unit, attempt(["run", "--head", align(unit)?])?) }
 
-# Which files differ between two commits, and their content on both sides.
-proc content(base: Str, head: Str) -> Result[Str] {
-  Ok((run.text git -C $root diff-tree -r -z --raw --no-renames --no-abbrev $base $head))
-}
+type Target = {base: Str, head: Str, evaluator: Str}
 
-# Signs only what the reviewer saw, whatever happened to the lane since.
-proc approve(what: Str, reviewed: Str, reviewer: Str, text: Path) {
+proc target(what: Str) -> Result[Target] {
   let evaluator = revision(trust, "HEAD")?
-  let commit = revision(root, f"{reviewed}^{{commit}}")?
   let main = revision(store, MAIN)?
   let head = match what {
     "evaluator" => stored_evaluator()?
@@ -219,14 +218,18 @@ proc approve(what: Str, reviewed: Str, reviewer: Str, text: Path) {
     else => align(what)?
   }
   let base = if what == "evaluator" { head } else { main }
-  let same = if what == "evaluator" {
-    revision(root, f"{commit}:conformance")? == revision(trust, "HEAD^{tree}")?
-  } else {
-    content((run.text git -C $root merge-base $main $commit).trim(), commit)? == content(base, head)?
-  }
-  fail f"{what} is no longer what was reviewed at {commit}; have the difference reviewed" unless same
+  Ok(Target(base:, head:, evaluator:))
+}
+
+proc review(what: Str) {
+  let {base, head, evaluator} = target(what)?
+  print f"{base} {head} {evaluator}"
+}
+
+proc approve(what: Str, author: Str, reviewer: Str, text: Path) {
+  let {base, head, evaluator} = target(what)?
   let script = root / "conformance/sign.xsh"
-  run $runtime $script -- $key $store $base $head $evaluator $reviewer $text
+  run $runtime $script -- $key $store $base $head $evaluator $author $reviewer $text
   print f"approved {base}..{head}"
 }
 
@@ -250,6 +253,7 @@ proc require_evaluator() {
 }
 
 proc land(unit: Str) {
+  require_evaluator()
   let head = align(unit)?
   # The controller asks again after it graded; this only saves the time.
   require_approval(revision(store, MAIN)?, head)
@@ -348,7 +352,8 @@ proc perform() {
     ["status"] => show()
     ["claim", unit] => begin(unit)
     ["grade", unit] => grade(unit)
-    ["approve", what, commit, reviewer, text] => approve(what, commit, reviewer, fp"{text}")
+    ["review", what] => review(what)
+    ["approve", what, author, reviewer, text] => approve(what, author, reviewer, fp"{text}")
     ["land", unit] => land(unit)
     ["release", unit] => release(unit)
     ["epoch"] => renew()
