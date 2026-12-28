@@ -9,36 +9,72 @@ const CHUNK = 1048576
 
 enum Image { State(Bytes), Ram(guest.Memory, List[Int]?) }
 
-proc stage(path: Path, image: Image) -> Result[Path, Error] {
-  let temp = fs.temp_sibling(path)?
-  fs.mknod(temp, "file", 384)?
-  let opened = fs.open_file(temp)
+## An exclusively created image inside a private directory on the destination filesystem.
+export type Staged = {root: FsRoot, path: Path, dev: Int, ino: Int}
+
+proc finish(failures: List[Error]) -> Result[Unit, Error] {
+  if failures.is_empty() { return Ok(()) }
+  if failures.len() == 1 { return Err(failures[0]) }
+  Err(errors.VmmError.Host(errors.combined(failures[0], failures[1..])), cause: failures[0])
+}
+
+proc create(root: FsRoot) -> Result[FsFile, Error] {
+  let path = root.host_path()? / "image"
+  fs.mknod(path, "file", 384)?
+  match fs.open_file(path) {
+    Ok(file) => Ok(file)
+    Err(problem) => {
+      if let Err(cleanup) = path.unlink() { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
+      Err(problem)
+    }
+  }
+}
+
+proc stage(path: Path, image: Image) -> Result[Staged, Error] {
+  let root = fs.tempdir_in(path.parent())?
+  let opened = create(root)
   if let Err(problem) = opened {
-    if let Err(cleanup) = temp.remove() { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
+    if let Err(cleanup) = root.close() { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
     return Err(problem)
   }
   let file = opened?
   let written = try {
+    let identity = file.identity()?
     match image {
       State(data) => file.write_at(0, data)?
       Ram(ram, pages) => write_image(file, ram, pages)?
     }
     file.sync()?
+    Staged(root:, path: root.host_path()? / "image", dev: identity.dev, ino: identity.ino)
   }
   var failures: List[Error] = []
   if let Err(problem) = written { failures += [problem] }
   if let Err(problem) = file.close() { failures += [problem] }
   if !failures.is_empty() {
-    if let Err(problem) = temp.remove() { failures += [problem] }
-    if failures.len() == 1 { return Err(failures[0]) }
-    return Err(errors.VmmError.Host(errors.combined(failures[0], failures[1..])), cause: failures[0])
+    if let Err(problem) = root.close() { failures += [problem] }
+    finish(failures)?
   }
-  Ok(temp)
+  written
 }
 
 ## Stages a synced state image beside its destination.
-export proc stage_state(path: Path, data: Bytes) -> Result[Path, Error] {
+export proc stage_state(path: Path, data: Bytes) -> Result[Staged, Error] {
   stage(path, State(data))
+}
+
+## Only the private staging name is removed, never a published destination.
+export proc release(temp: Staged) -> Result[Unit, Error] {
+  var failures: List[Error] = []
+  if let Err(problem) = temp.path.unlink() { failures += [problem] }
+  if let Err(problem) = temp.root.close() { failures += [problem] }
+  finish(failures)
+}
+
+## link(2) refuses a competing publisher atomically.
+export proc link(temp: Staged, path: Path) -> Result[Unit, Error] {
+  let current = fs.stat(temp.path)?
+  if current.dev != temp.dev or current.ino != temp.ino { return Err(errors.VmmError.Host("changed staging file")) }
+  fs.link(temp.path, path)
 }
 
 proc write_image(file: FsFile, ram: guest.Memory, pages: List[Int]?) -> Result[Unit, Error] {
@@ -62,12 +98,10 @@ proc write_image(file: FsFile, ram: guest.Memory, pages: List[Int]?) -> Result[U
 
 proc publish(path: Path, image: Image) -> Result[Unit, Error] {
   let temp = stage(path, image)?
-  let published = temp.rename(to: path)
-  if let Err(problem) = published {
-    if let Err(failure) = temp.remove() { return Err(errors.VmmError.Host(errors.combined(problem, [failure])), cause: problem) }
-    return Err(problem)
-  }
-  Ok(())
+  var failures: List[Error] = []
+  if let Err(problem) = link(temp, path) { failures += [problem] }
+  if let Err(problem) = release(temp) { failures += [problem] }
+  finish(failures)
 }
 
 ## Writes RAM to a new file that appears complete or not at all.
@@ -134,9 +168,42 @@ export proc verify(path: Path, size: Int, expected: Str) -> Result[Unit, Error] 
   checked
 }
 
+proc mapping(dir: Path, length: Int) -> Result[SharedMap, Error] {
+  let root = fs.tempdir_in(dir)?
+  var failures: List[Error] = []
+  let mapped = try {
+    let file = create(root)?
+    let attempt = try {
+      (root.host_path()? / "image").unlink()?
+      file.resize(length)?
+      fs.map_shared(file, length)?
+    }
+    if let Err(problem) = file.close() { failures += [problem] }
+    attempt?
+  }
+  if let Err(problem) = root.close() { failures += [problem] }
+  if let Err(problem) = mapped { failures = [problem, @failures] }
+  if !failures.is_empty() {
+    if let Ok(held) = mapped {
+      if let Err(problem) = held.close() { failures += [problem] }
+    }
+    finish(failures)?
+  }
+  mapped
+}
+
 proc private_copy(dir: Path, file: FsFile, size: Int) -> Result[guest.Memory, Error] {
   if file.size()? != size { return Err(errors.VmmError.Invalid("snapshot memory size")) }
-  let ram = guest.allocate(dir, size)?
+  let backing = mapping(dir, size)?
+  let length = ((size - 1) / (PAGE * 8 * PAGE) + 1) * PAGE
+  let dirty = match mapping(dir, length) {
+    Ok(bits) => bits
+    Err(problem) => {
+      if let Err(cleanup) = backing.close() { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
+      return Err(problem)
+    }
+  }
+  let ram = guest.Memory(map: backing, size:, ranges: guest.ranges(size), dirty:)
   if let Err(problem) = copy_into(file, ram) {
     if let Err(cleanup) = guest.release(ram) { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
     return Err(problem)

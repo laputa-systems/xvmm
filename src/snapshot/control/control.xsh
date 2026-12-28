@@ -19,6 +19,7 @@ use snapshot.state.capture
 use snapshot.state.format
 use snapshot.store.memory
 use snapshot.store.pair
+use virtio.pci.space
 
 pure serial(port: uart.Uart) -> Result[Bytes, Error] {
   Ok(bytes.concat([bytes.from_ints([port.interrupt_enable, port.line_control, port.modem_control, port.scratch,
@@ -26,7 +27,7 @@ pure serial(port: uart.Uart) -> Result[Bytes, Error] {
 }
 
 pure restore_serial(data: Bytes) -> Result[uart.Uart, Error] {
-  if data.len() < 7 or data.len() > 71 or bytes.unpack_le(data, 1, offset: 4)? > 1 { return Err(errors.VmmError.Invalid("serial snapshot")) }
+  if data.len() < 7 or data.len() > 71 or bytes.unpack_le(data, 1)? > 15 or bytes.unpack_le(data, 1, offset: 4)? > 1 { return Err(errors.VmmError.Invalid("serial snapshot")) }
   Ok(uart.Uart(interrupt_enable: bytes.unpack_le(data, 1)?, line_control: bytes.unpack_le(data, 1, offset: 1)?,
     modem_control: bytes.unpack_le(data, 1, offset: 2)?, scratch: bytes.unpack_le(data, 1, offset: 3)?,
     transmit_pending: bytes.unpack_le(data, 1, offset: 4)? == 1, divisor: bytes.unpack_le(data, 2, offset: 5)?, input: data[7..]))
@@ -40,6 +41,8 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
   let invalid = errors.VmmError.Invalid("snapshot machine")
   let count = device_count(description)
   if count > layout.LAST_DEVICE_LINE - layout.FIRST_DEVICE_LINE + 1 or description.boot == null { return Err(invalid) }
+  if description.boot.kernel.bytes().is_empty() { return Err(invalid) }
+  if let socket = description.vsock { if socket.path.bytes().is_empty() { return Err(invalid) } }
   var ids: List[Str] = []
   for drive in description.drives {
     if drive.root and !ids.is_empty() { return Err(invalid) }
@@ -59,10 +62,13 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
 ## Writes both files. The board stays paused and unchanged.
 export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
   validate(paused.machine)?
+  let transport = transports.save(paused.bus, paused.pending)?
+  let original = bus.fresh([slot.model for slot in paused.slots], paused.machine.pci)?
+  let _ = transports.restore(original, transport, paused.ram)?
   var records = [
     format.Device(id: "uart", kind: "uart-v1", state: serial(paused.uart)?),
     format.Device(id: "keyboard", kind: "keyboard-v1", state: paused.keyboard.output),
-    transports.save(paused.bus, paused.pending)?,
+    transport,
   ]
   for slot in paused.slots {
     records += [format.Device(id: slot.id, kind: models.kind(slot.model), state: models.encode(slot.model)?)]
@@ -101,7 +107,6 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
   var opened: List[devices.Opened] = []
   let attempt = try {
     for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
-    capture.restore(vm, state)?
     memory.verify(files.memory, description.memory, digest)?
     let ram = memory.restore(p"/dev/shm", files.memory, description.memory)?
     held = ram
@@ -111,18 +116,27 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
     if let problem = opening.failure { Err(problem)? }
     let original = bus.fresh([slot.model for slot in opened], description.pci)?
     let restored = transports.restore(original, records[2], ram)?
+    var pending = restored.pending
     var slots: List[board.Slot] = []
     for index in range(opened.len()) {
       let slot = opened[index]
       let record = records[index + 3]
-      let model = models.restore(slot.model, record.state, bus.queues(restored.connected, index), ram.ranges, bus.accepted(restored.connected, index))?
+      let model = models.restore(slot.model, record.state, bus.queues(restored.connected, index), ram.ranges, bus.accepted(restored.connected, index), bus.active(restored.connected, index))?
+      if let devices.Vsock(socket) = model {
+        let event = space.NotifiedQueue(device: index, queue: 2)
+        if event in pending {
+          pending = [item for item in pending if item != event]
+          if !socket.event_ack { pending = [event, @pending] }
+        }
+      }
       slots += [board.Slot(id: slot.id, model:)]
     }
+    capture.restore(vm, state)?
     for index in range(ram.ranges.len()) {
       let region = ram.ranges[index]
       kvm.map_memory(vm, index, region.start, ram.map, region.offset, region.length, log_dirty: description.track_dirty_pages)?
     }
-    board.Board(machine: description, vm:, ram:, uart: port, keyboard: keyboard.Keyboard(), slots:, bus: restored.connected, pending: restored.pending)
+    board.Board(machine: description, vm:, ram:, uart: port, keyboard: keyboard.Keyboard(), slots:, bus: restored.connected, pending:)
   }
   if let Err(problem) = attempt {
     var cleanup: List[Error] = []

@@ -92,10 +92,20 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory)
   for index in range(features.len()) {
     let queues = bus.queues(connected, index)
     let accepted = bus.accepted(connected, index)
+    let status = match connected {
+      bus.Windows(items) => items[index].status
+      bus.Pci(items) => items.functions[index].status
+    }
+    let phase = status.clear_bits(128)
+    if phase not in [0, 1, 3, 11, 15, 79] or (phase < 3 and accepted != 0) { return Err(invalid) }
+    let started = phase == 15 or phase == 79
     if queues.len() != bus.queues(original, index).len() or accepted.bit_and(features[index].bit_or(4294967296)) != accepted { return Err(invalid) }
     for number in range(queues.len()) {
       let queue = queues[number]
-      if !half(queue.next_available) or !half(queue.next_used) or !half(queue.settled) or queue.size < 0 or queue.size > ring.MAX_SIZE { return Err(invalid) }
+      if !half(queue.next_available) or !half(queue.next_used) or !half(queue.settled) or !half(queue.size) { return Err(invalid) }
+      if queue.event_index != (started and accepted.bit_and(536870912) != 0) { return Err(invalid) }
+      if phase < 11 and queue != ring.Queue(size: ring.MAX_SIZE) { return Err(invalid) }
+      if (!started or !queue.ready) and (queue.next_available != 0 or queue.next_used != 0 or queue.settled != 0) { return Err(invalid) }
       if !queue.ready { continue }
       if ring.validate(queue, ram.ranges) is Err(_) { return Err(invalid) }
       if !bus.active(connected, index) { continue }

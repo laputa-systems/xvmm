@@ -13,8 +13,8 @@ use virtio.queue.ring
 export const BLOCK = "block-v1"
 ## Network state including queued frames and descriptor chains.
 export const NET = "net-v1"
-## Port allocator for the disconnected socket device.
-export const VSOCK = "vsock-v1"
+## Port allocator and transport reset handshake of the disconnected socket device.
+export const VSOCK = "vsock-v2"
 
 type Network = {
   received: Str, accepted: Int?, pending_tx: Str, pending_chain: ring.Chain?,
@@ -48,7 +48,8 @@ export proc encode(model: devices.Model) -> Result[Bytes, Error] {
       received: device.received.base64(), accepted: device.accepted, pending_tx: device.pending_tx.base64(),
       pending_chain: device.pending_chain, tx_stopped: device.tx_stopped, rx_stopped: device.rx_stopped, rx_chains: device.rx_chains,
     ))?))
-    devices.Vsock(device) => bytes.pack_le(device.next_port, 4)
+    devices.Vsock(device) => Ok(bytes.concat([bytes.pack_le(device.next_port, 4)?,
+      bytes.from_ints([if device.reset_event { 1 } else { 0 }, if device.event_ack { 1 } else { 0 }])?]))
   }
 }
 
@@ -63,7 +64,7 @@ pure valid(chain: ring.Chain, size: Int, ranges: List[guest.Range], writable: Bo
   total > 0
 }
 
-proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int) -> Result[devices.Model, Error] {
+proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, active: Bool) -> Result[devices.Model, Error] {
   let invalid = errors.VmmError.Invalid("network snapshot")
   if data.len() > 262144 { return Err(invalid) }
   guard let text = data.utf8() else { return Err(invalid) }
@@ -89,25 +90,35 @@ proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: Lis
   if let features = saved.accepted {
     if features != accepted { return Err(invalid) }
     restored = nic.activate(device, features)?
-  } else if !received.is_empty() or !pending_tx.is_empty() or !saved.rx_chains.is_empty() { return Err(invalid) }
+  } else if active or !received.is_empty() or !pending_tx.is_empty() or !saved.rx_chains.is_empty() { return Err(invalid) }
   Ok(devices.Net({...restored, received, pending_tx, pending_chain: saved.pending_chain, tx_stopped: saved.tx_stopped,
     rx_stopped: saved.rx_stopped, rx_chains: saved.rx_chains}))
 }
 
 ## Restores the saved model on fresh handles. Existing vsock streams cannot migrate.
-export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int) -> Result[devices.Model, Error] {
+export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, active: Bool) -> Result[devices.Model, Error] {
   match model {
     devices.Block(device) => {
       if data.len() != 40 + device.config.len() + 20 or data[..data.len() - 20] != backing(device)? {
         return Err(errors.VmmError.Invalid("snapshot disk identity"))
       }
-      Ok(devices.Block({...device, identity: data[data.len() - 20..]}))
+      let identity = data[data.len() - 20..]
+      var padding = false
+      for index in range(20) {
+        let digit = bytes.unpack_le(identity, 1, offset: index)?
+        if digit == 0 and index >= 3 { padding = true; continue }
+        if padding or digit < 48 or digit > 57 { return Err(errors.VmmError.Invalid("block identity")) }
+      }
+      Ok(devices.Block({...device, identity}))
     }
-    devices.Net(device) => network(device, data, queues, ranges, accepted)
+    devices.Net(device) => network(device, data, queues, ranges, accepted, active)
     devices.Vsock(device) => {
-      if data.len() != 4 { return Err(errors.VmmError.Invalid("vsock snapshot")) }
-      let port = bytes.unpack_le(data, 4)?
-      Ok(devices.Vsock(vsock.transport_reset({...device, next_port: port})))
+      if data.len() != 6 { return Err(errors.VmmError.Invalid("vsock snapshot")) }
+      let reset = bytes.unpack_le(data, 1, offset: 4)?
+      let ack = bytes.unpack_le(data, 1, offset: 5)?
+      if reset + ack > 1 { return Err(errors.VmmError.Invalid("vsock reset state")) }
+      let socket = {...device, next_port: bytes.unpack_le(data, 4)?, reset_event: reset == 1, event_ack: ack == 1}
+      Ok(devices.Vsock(if socket.event_ack or socket.reset_event { socket } else { vsock.transport_reset(socket) }))
     }
   }
 }
