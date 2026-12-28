@@ -93,11 +93,22 @@ assert started.pending == [space.NotifiedQueue(device: 0, queue: 0)]
 let served = board.serve_pending(started)?
 assert served.pending.is_empty() and driver.used(ram, 0, 1)? == "1 [0:44]"
 let failed = bus.write(started.bus, vm, status_address, b"\x8f")?.bus
+let path = fp"{env.get("HOME")?}/.s/pci-{random.secure_bytes(8)?.hex()}"
+path.parent().mkdir(parents: true)
+let listener = unix.listen_stream(path)?
+defer path.remove()?
+defer unix.close_fd(listener)?
 for stopped in [failed, bus.failed(started.bus, 0)] {
   assert !bus.active(stopped, 0)
   let reset = bus.write(stopped, vm, status_address, b"\x00")?
   assert reset.event is bus.Reset(_)
-  let clean = board.after_write(started, reset)?.board
+  let peer = unix.connect_stream(path, 1s)?
+  defer unix.close_fd(peer)?
+  let fd = unix.accept_stream(listener, 1s)?
+  let attached = {...socket, listener, connections: [vsock.Connection(guest_port: 7, host_port: 9, fd:)]}
+  let live = {...started, bus: stopped, slots: [{...slot, model: devices.Vsock(attached)}]}
+  let clean = board.after_write(live, reset)?.board
+  assert unix.read_fd(peer, 1)?.is_empty()
   assert clean.pending.is_empty() and !bus.queues(clean.bus, 0)[0].ready and bus.accepted(clean.bus, 0) == 0
   assert bus.read(clean.bus, [slot.model], base + 4, 2)?.value == bytes.pack_le(2, 2)?
   assert bus.read(clean.bus, [slot.model], bar + 32768, 4)?.value == bytes.zero(4)?
