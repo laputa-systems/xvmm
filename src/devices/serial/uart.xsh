@@ -10,7 +10,7 @@ const FIFO_SIZE = 64
 ## Registers and queued bytes of a 16550A.
 export type Uart = {
   interrupt_enable: Int = 0,
-  line_control: Int = 0,
+  line_control: Int = 3,
   modem_control: Int = 8,
   scratch: Int = 0,
   divisor: Int = 12,
@@ -42,10 +42,10 @@ export pure read(uart: Uart, register: Int) -> Step {
     }
     1 => step(uart, uart, value: byte(if latch { uart.divisor / 256 } else { uart.interrupt_enable }))
     2 => {
-      let received = uart.interrupt_enable % 2 == 1 and uart.input.len() > 0
-      let reason = if received { 4 } else if pending(uart) { 2 } else { 1 }
-      let after = if reason == 2 { {...uart, transmit_pending: false} } else { uart }
-      step(uart, after, value: byte(192 + reason))
+      let receiving = uart.interrupt_enable % 2 == 1 and uart.input.len() > 0
+      if receiving { return step(uart, uart, value: byte(196)) }
+      if uart.transmit_pending { return step(uart, {...uart, transmit_pending: false}, value: byte(194)) }
+      step(uart, uart, value: byte(193))
     }
     3 => step(uart, uart, value: byte(uart.line_control))
     4 => step(uart, uart, value: byte(uart.modem_control))
@@ -61,12 +61,12 @@ export pure write(uart: Uart, register: Int, value: Int) -> Step {
   match register {
     0 => {
       if latch { return step(uart, {...uart, divisor: uart.divisor / 256 * 256 + value}) }
-      if uart.modem_control / LOOPBACK % 2 == 1 { return step(uart, received(uart, byte(value)).state) }
-      step(uart, {...uart, transmit_pending: true}, output: byte(value))
+      if uart.modem_control / LOOPBACK % 2 == 1 { return enqueue(uart, byte(value)) }
+      step(uart, {...uart, transmit_pending: uart.transmit_pending or uart.interrupt_enable / 2 % 2 == 1}, output: byte(value))
     }
     1 => {
       if latch { return step(uart, {...uart, divisor: uart.divisor % 256 + 256 * value}) }
-      step(uart, {...uart, interrupt_enable: value % 16, transmit_pending: value / 2 % 2 == 1})
+      step(uart, {...uart, interrupt_enable: value % 16, transmit_pending: uart.transmit_pending or value / 2 % 2 == 1})
     }
     3 => step(uart, {...uart, line_control: value})
     4 => step(uart, {...uart, modem_control: value})
@@ -76,12 +76,22 @@ export pure write(uart: Uart, register: Int, value: Int) -> Step {
 }
 
 ## How many bytes the port can take from the host now, never less than none.
-export pure room(uart: Uart) -> Int { FIFO_SIZE - uart.input.len() }
+export pure room(uart: Uart) -> Int {
+  if uart.input.len() >= FIFO_SIZE { 0 } else { FIFO_SIZE - uart.input.len() }
+}
 
 ## Queues bytes from the host for the guest. In loopback they are dropped, and no
 ## more are kept than the port has room for.
 export pure received(uart: Uart, data: Bytes) -> Step {
-  step(uart, {...uart, input: bytes.concat([uart.input, data])})
+  if uart.modem_control / LOOPBACK % 2 == 1 { return step(uart, uart) }
+  enqueue(uart, data)
+}
+
+pure enqueue(uart: Uart, data: Bytes) -> Step {
+  let space = room(uart)
+  if space == 0 or data.is_empty() { return step(uart, uart) }
+  let take = if data.len() > space { space } else { data.len() }
+  step(uart, {...uart, input: bytes.concat([uart.input, data[0..take]])})
 }
 
 pure byte(value: Int) -> Bytes { bytes.from_ints([value % 256]) ?? b"" }
