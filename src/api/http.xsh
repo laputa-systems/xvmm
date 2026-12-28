@@ -6,6 +6,9 @@ use contracts.errors
 ## The largest request body.
 export const MAX_BODY = 51200
 
+## The longest request line with its headers. No parser holds more.
+export const MAX_HEAD = 8192
+
 ## A complete request.
 export type Request = {method: Str, path: Str, body: Bytes}
 
@@ -15,8 +18,8 @@ export type Response = {status: Int, body: Bytes = b""}
 ## The bytes of a request that is not complete yet.
 export type Parser = {pending: Bytes = b""}
 
-## The requests that became complete. failure is the answer to malformed input,
-## after which the connection closes.
+## The requests that became complete, in order. failure is the 400 answer to
+## malformed or oversized input, after which the connection closes.
 export type Parsed = {parser: Parser, requests: List[Request], failure: Response?}
 
 ## Continues with the next bytes of a connection.

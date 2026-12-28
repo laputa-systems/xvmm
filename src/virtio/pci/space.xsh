@@ -43,7 +43,8 @@ export pure read(_space: Space, _configurations: List[Bytes], _address: Int, _wi
   Err(errors.VmmError.Unsupported("the PCI transport"))
 }
 
-## Writes an address outside RAM.
+## Writes an address outside RAM. A device that starts gets its queues with
+## event_index set when the driver accepted VIRTIO_F_EVENT_IDX.
 export pure write(_space: Space, _address: Int, _data: Bytes) -> Result[Written, Error] {
   Err(errors.VmmError.Unsupported("the PCI transport"))
 }

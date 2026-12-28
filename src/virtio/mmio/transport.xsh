@@ -6,6 +6,8 @@ use virtio.queue.ring
 # The page of features that holds VIRTIO_F_VERSION_1.
 const VERSION_1 = 4294967296
 const PAGE = 4294967296
+# VIRTIO_F_EVENT_IDX.
+const EVENT_INDEX = 536870912
 
 const ACKNOWLEDGE = 1
 const DRIVER = 2
@@ -99,11 +101,12 @@ pure change_status(transport: Transport, value: Int) -> Written {
   return {transport: fresh(transport.device_type, transport.features, transport.queues.len()), event: Reset} when value == 0
   if value.bit_and(FAILED) != 0 { return quiet({...transport, status: transport.status.bit_or(FAILED)}) }
   let next = {...transport, status: value}
+  let started = [{...queue, event_index: transport.accepted.bit_and(EVENT_INDEX) != 0} for queue in transport.queues]
   match transport.status {
     0 => quiet(if value == ACKNOWLEDGE { next } else { transport })
     1 => quiet(if value == ACKNOWLEDGE + DRIVER { next } else { transport })
     3 => quiet(if value == ACKNOWLEDGE + DRIVER + FEATURES_OK { next } else { transport })
-    11 => if value == ACKNOWLEDGE + DRIVER + FEATURES_OK + DRIVER_OK { {transport: next, event: Activate} } else { quiet(transport) }
+    11 => if value == ACKNOWLEDGE + DRIVER + FEATURES_OK + DRIVER_OK { {transport: {...next, queues: started}, event: Activate} } else { quiet(transport) }
     else => quiet(transport)
   }
 }

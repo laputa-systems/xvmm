@@ -39,6 +39,25 @@ export type Device = {id: Str, kind: Str, state: Bytes}
 ## Everything but RAM.
 export type State = {machine: machine.Machine, processors: List[Processor], platform: Platform, devices: List[Device], memory_digest: Str?}
 
+## Refuses with Unsupported a state whose structures are not the ones this
+## monitor writes. In bytes: registers 144, special registers 312, extended
+## state 4096, extended control 392, debug registers 128, local APIC 1024,
+## events 64, run state 4, features 8 + 40 n and msrs 8 + 16 n for the count n
+## they start with, three interrupt chips of 520 each, timer 112 and clock 48.
+## The processors are numbered from 0 and as many as the machine has.
+export pure require_layout(_state: State) -> Result[Unit, Error] {
+  Err(errors.VmmError.Unsupported("snapshots"))
+}
+
+## Refuses with Unsupported a processor another host cannot continue. Both are
+## struct kvm_cpuid2. The vendor in leaf 0 must be equal, and offered must have
+## every feature bit of saved in leaf 1 (ecx, edx), leaf 7 (ebx, ecx, edx) and
+## leaf 0x80000001 (ecx, edx). OSXSAVE and OSPKE only repeat a control register
+## and do not count.
+export pure require_features(_saved: Bytes, _offered: Bytes) -> Result[Unit, Error] {
+  Err(errors.VmmError.Unsupported("snapshots"))
+}
+
 ## Encodes a state.
 export pure encode(_state: State) -> Result[Bytes, Error] {
   Err(errors.VmmError.Unsupported("snapshots"))

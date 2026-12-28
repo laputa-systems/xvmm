@@ -1,4 +1,8 @@
 ##! A virtio block device over a host file or block device.
+##!
+##! A request is a 16-byte header, any number of data buffers and one status
+##! byte the device writes. A chain that is no request is finished with length 0
+##! and nothing is written to it.
 
 use contracts.device
 use contracts.errors
@@ -28,7 +32,8 @@ export pure features(_device: Block) -> Int { 0 }
 ## The device configuration space.
 export pure configuration(_device: Block) -> Bytes { b"" }
 
-## Serves the requests of a queue the driver notified.
+## Serves the requests of a queue the driver notified. The guest cannot make
+## this fail: a request it got wrong is answered or left in the queue.
 export proc notify(_device: Block, _queues: List[ring.Queue], _ram: guest.Memory, _index: Int) -> Result[Served, Error] {
   Err(errors.VmmError.Unsupported("block devices"))
 }

@@ -43,13 +43,15 @@ export type Handled = {control: Control, decision: Decision}
 ## the monitor with status 1 once the answer is sent.
 export type Completed = {control: Control, response: http.Response, ends: Bool = false}
 
-## Decides one request.
-export pure handle(_control: Control, _request: http.Request) -> Result[Handled, Error] {
+## Decides one request. A kernel, initial disk or drive file that cannot be
+## opened is refused here, before the machine starts.
+export proc handle(_control: Control, _request: http.Request) -> Result[Handled, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }
 
 ## Turns the outcome of an effect into the new phase and the answer. failure
-## is the message of the error that stopped the effect.
+## is the message of the error that stopped the effect: the phase stays, the
+## answer is 400 with a fault_message, and a failed load also ends the monitor.
 export pure completed(_control: Control, _effect: Effect, _failure: Str?) -> Result[Completed, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }

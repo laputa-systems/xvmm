@@ -39,7 +39,8 @@ export pure features(_device: Vsock) -> Int { 0 }
 ## The device configuration space.
 export pure configuration(_device: Vsock) -> Bytes { b"" }
 
-## Serves the requests of a queue the driver notified.
+## Serves the requests of a queue the driver notified. The guest cannot make
+## this fail: a request it got wrong is answered or left in the queue.
 export proc notify(_device: Vsock, _queues: List[ring.Queue], _ram: guest.Memory, _index: Int) -> Result[Served, Error] {
   Err(errors.VmmError.Unsupported("vsock devices"))
 }
