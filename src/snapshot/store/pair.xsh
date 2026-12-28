@@ -4,12 +4,11 @@ use api.routes
 use contracts.errors
 use host.files
 use lifecycle.board
-use memory.guest
 use snapshot.state.format
 use snapshot.store.memory
 
 const PAGE = 4096
-const BIT = [1, 2, 4, 8, 16, 32, 64, 128]
+const CHUNK = 4096
 
 proc read(path: Path, limit: Int) -> Result[Bytes, Error] {
   let file = files.open(path)?
@@ -32,35 +31,62 @@ export proc state(path: Path) -> Result[format.State, Error] {
   format.decode(read(path, 16777216)?)
 }
 
-proc dirty(source: board.Board, sparse: Bool) -> Result[List[Int], Error] {
+proc merge(bitmap: SharedMap, start: Int, bits: Bytes, length: Int) -> Result[Unit, Error] {
+  if bits.len() < length { return Err(errors.VmmError.Host("short KVM dirty log")) }
+  var offset = 0
+  while offset < length {
+    let size = if length - offset < CHUNK { length - offset } else { CHUNK }
+    let part = bits[offset..offset + size]
+    if part != bytes.zero(size)? {
+      let host = bitmap.read_at(start + offset, size)?
+      let merged = [bytes.unpack_le(host, 1, offset: i)?.bit_or(bytes.unpack_le(part, 1, offset: i)?) for i in range(size)]
+      bitmap.write_at(start + offset, bytes.from_ints(merged)?)?
+    }
+    offset += size
+  }
+  Ok(())
+}
+
+proc dirty(source: board.Board) -> Result[List[Bytes], Error] {
   if !source.machine.track_dirty_pages { return Ok([]) }
+  guard let bitmap = source.ram.dirty else { return Err(errors.VmmError.Host("missing dirty bitmap")) }
   for index in range(source.ram.ranges.len()) {
     let region = source.ram.ranges[index]
     let count = region.length / PAGE
+    let start = region.offset / PAGE / 8
+    if region.offset % (PAGE * 8) != 0 { return Err(errors.VmmError.Unsupported("unaligned dirty bitmap")) }
     let bits = linux.kvm_dirty_log(source.vm.fd, index, count)?
-    for at in range((count + 7) / 8) {
-      guard let value = bits.byte_at(at) else { return Err(errors.VmmError.Host("short dirty log")) }
-      if value == 0 { continue }
-      for bit in range(8) {
-        let page = at * 8 + bit
-        if page < count and value.bit_and(BIT[bit]) != 0 {
-          guest.mark(source.ram, region.offset + page * PAGE, PAGE)?
-        }
+    if let Err(problem) = merge(bitmap, start, bits, (count + 7) / 8) {
+      # GET_DIRTY_LOG clears KVM's copy. Replaying the whole OR is idempotent.
+      if let Err(cleanup) = merge(bitmap, start, bits, (count + 7) / 8) {
+        return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem)
       }
+      return Err(problem)
     }
   }
-  if !sparse { return Ok([]) }
-  guard let bitmap = source.ram.dirty else { return Err(errors.VmmError.Host("missing dirty bitmap")) }
-  let bits = bitmap.read_at(0, (source.ram.size / PAGE + 7) / 8)?
-  var pages: List[Int] = []
-  for at in range(bits.len()) {
-    let value = bytes.unpack_le(bits, 1, offset: at)?
-    if value == 0 { continue }
-    for bit in range(8) {
-      if value.bit_and(BIT[bit]) != 0 { pages += [at * 8 + bit] }
+  let length = (source.ram.size / PAGE + 7) / 8
+  var chunks: List[Bytes] = []
+  var offset = 0
+  while offset < length {
+    let size = if length - offset < CHUNK { length - offset } else { CHUNK }
+    chunks += [bitmap.read_at(offset, size)?]
+    offset += size
+  }
+  Ok(chunks)
+}
+
+proc clear(bitmap: SharedMap, chunks: List[Bytes]) -> Result[Unit, Error] {
+  for index in range(chunks.len()) {
+    if let Err(problem) = bitmap.write_at(index * CHUNK, bytes.zero(chunks[index].len())?) {
+      var cleanup: List[Error] = []
+      for prior in range(index + 1) {
+        if let Err(failure) = bitmap.write_at(prior * CHUNK, chunks[prior]) { cleanup += [failure] }
+      }
+      if cleanup.is_empty() { return Err(problem) }
+      return Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
     }
   }
-  Ok(pages)
+  Ok(())
 }
 
 type Placeholder = {dev: Int, ino: Int, changed: Int}
@@ -76,6 +102,11 @@ proc placeholder(path: Path) -> Result[Placeholder, Error] {
   Ok(Placeholder(dev: entry.dev, ino: entry.ino, changed: entry.ctime_ns))
 }
 
+proc rollback(temp: memory.Staged, path: Path) -> Result[Unit, Error] {
+  memory.confirm(temp, path)?
+  path.unlink()
+}
+
 ## Existing pairs are refused. The legacy caller owns the directory and any state placeholder.
 export proc write(source: board.Board, paths: routes.SnapshotFiles, data: Bytes) -> Result[Unit, Error] {
   if paths.memory.exists(follow_symlinks: false)? { return Err(errors.VmmError.Unsupported("snapshot replacement")) }
@@ -84,31 +115,49 @@ export proc write(source: board.Board, paths: routes.SnapshotFiles, data: Bytes)
   }
   let old = if paths.state.exists(follow_symlinks: false)? { placeholder(paths.state)? } else { null }
   let sparse = paths.differential and source.machine.track_dirty_pages
-  let pages = dirty(source, sparse)?
-  if sparse {
-    let empty = bytes.zero(PAGE)?
-    for page in pages {
-      if source.ram.map.read_at(page * PAGE, PAGE)? == empty { return Err(errors.VmmError.Invalid("zero differential page")) }
-    }
+  let chunks = dirty(source)?
+  let ram = memory.stage_ram(paths.memory, source.ram, if sparse { chunks } else { null })?
+  let state_image = memory.stage_state(paths.state, data)
+  if let Err(problem) = state_image {
+    if let Err(cleanup) = memory.release(ram) { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
+    return Err(problem)
   }
-  let temp = memory.stage_state(paths.state, data)?
+  let temp = state_image?
   var moved = false
+  var ram_linked = false
+  var state_linked = false
   let attempt = try {
-    if sparse { memory.write_differential(source.ram, paths.memory, pages)? } else { memory.write_full(source.ram, paths.memory)? }
+    memory.link(ram, paths.memory)?
+    ram_linked = true
+    memory.confirm(ram, paths.memory)?
     if let previous = old {
       if placeholder(paths.state)? != previous { Err(errors.VmmError.Invalid("changed state placeholder"))? }
       temp.path.rename(to: paths.state, overwrite: true)?
       moved = true
     } else {
       memory.link(temp, paths.state)?
+      state_linked = true
+      memory.confirm(temp, paths.state)?
     }
-    if source.machine.track_dirty_pages { let _ = guest.take_dirty(source.ram)? }
     ()
   }
-  let released = if moved { temp.root.close() } else { memory.release(temp) }
-  if let Err(cleanup) = released {
-    if let Err(problem) = attempt { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
-    return Err(cleanup)
+  var failures: List[Error] = []
+  if let Err(problem) = attempt {
+    failures += [problem]
+    if state_linked {
+      if let Err(failure) = rollback(temp, paths.state) { failures += [failure] }
+    }
+    if ram_linked {
+      if let Err(failure) = rollback(ram, paths.memory) { failures += [failure] }
+    }
   }
-  attempt
+  let released = if moved { temp.root.close() } else { memory.release(temp) }
+  if let Err(problem) = released { failures += [problem] }
+  if let Err(problem) = memory.release(ram) { failures += [problem] }
+  if failures.len() == 1 { return Err(failures[0]) }
+  if !failures.is_empty() { return Err(errors.VmmError.Host(errors.combined(failures[0], failures[1..])), cause: failures[0]) }
+  fs.fsync(paths.memory.parent())?
+  if paths.state.parent() != paths.memory.parent() { fs.fsync(paths.state.parent())? }
+  if let bitmap = source.ram.dirty { clear(bitmap, chunks)? }
+  Ok(())
 }

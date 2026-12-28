@@ -7,7 +7,7 @@ use memory.guest
 const PAGE = 4096
 const CHUNK = 1048576
 
-enum Image { State(Bytes), Ram(guest.Memory, List[Int]?) }
+enum Image { State(Bytes), Ram(guest.Memory, List[Int]?), Sparse(guest.Memory, List[Bytes]) }
 
 ## An exclusively created image inside a private directory on the destination filesystem.
 export type Staged = {root: FsRoot, path: Path, dev: Int, ino: Int}
@@ -43,6 +43,13 @@ proc stage(path: Path, image: Image) -> Result[Staged, Error] {
     match image {
       State(data) => file.write_at(0, data)?
       Ram(ram, pages) => write_image(file, ram, pages)?
+      Sparse(ram, chunks) => {
+        file.resize(ram.size)?
+        for page in marked(chunks) {
+          let offset = page * PAGE
+          file.write_at(offset, ram.map.read_at(offset, PAGE)?)?
+        }
+      }
     }
     file.sync()?
     Staged(root:, path: root.host_path()? / "image", dev: identity.dev, ino: identity.ino)
@@ -57,6 +64,34 @@ proc stage(path: Path, image: Image) -> Result[Staged, Error] {
   written
 }
 
+stream marked(chunks: List[Bytes]) -> Stream[Int] {
+  var base = 0
+  for chunk in chunks {
+    for at in range(chunk.len()) {
+      let value = bytes.unpack_le(chunk, 1, offset: at)?
+      if value == 0 { continue }
+      var mask = 1
+      for bit in range(8) {
+        if value.bit_and(mask) != 0 { yield base + at * 8 + bit }
+        mask *= 2
+      }
+    }
+    base += chunk.len() * 8
+  }
+}
+
+## Stages RAM without expanding a dense dirty bitmap into a list of page numbers.
+export proc stage_ram(path: Path, ram: guest.Memory, dirty: List[Bytes]?) -> Result[Staged, Error] {
+  if let chunks = dirty {
+    let empty = bytes.zero(PAGE)?
+    for page in marked(chunks) {
+      if ram.map.read_at(page * PAGE, PAGE)? == empty { return Err(errors.VmmError.Invalid("zero differential page")) }
+    }
+    return stage(path, Sparse(ram, chunks))
+  }
+  stage(path, Ram(ram, null))
+}
+
 ## Stages a synced state image beside its destination.
 export proc stage_state(path: Path, data: Bytes) -> Result[Staged, Error] {
   stage(path, State(data))
@@ -68,6 +103,16 @@ export proc release(temp: Staged) -> Result[Unit, Error] {
   if let Err(problem) = temp.path.unlink() { failures += [problem] }
   if let Err(problem) = temp.root.close() { failures += [problem] }
   finish(failures)
+}
+
+## The private name pins the inode until both publications or rollback finish.
+export proc confirm(temp: Staged, path: Path) -> Result[Unit, Error] {
+  let source = fs.stat(temp.path, follow_symlinks: false)?
+  let dest = fs.stat(path, follow_symlinks: false)?
+  if source.dev != temp.dev or source.ino != temp.ino or dest.dev != source.dev or dest.ino != source.ino {
+    return Err(errors.VmmError.Host("snapshot publication ownership changed"))
+  }
+  Ok(())
 }
 
 ## link(2) refuses a competing publisher atomically.

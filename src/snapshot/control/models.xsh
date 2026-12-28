@@ -30,8 +30,7 @@ export pure kind(model: devices.Model) -> Str {
   }
 }
 
-proc backing(device: block.Block) -> Result[Bytes, Error] {
-  let size = device.file.size()?
+proc backing(device: block.Block, size: Int) -> Result[Bytes, Error] {
   if size / 512 != device.sectors { return Err(errors.VmmError.Invalid("changed disk geometry")) }
   let digest = memory.digest(device.file, size)?
   Ok(bytes.concat([bytes.pack_le(size, 8)?, digest.base64().base64_decode()?, device.config]))
@@ -42,7 +41,7 @@ export proc encode(model: devices.Model) -> Result[Bytes, Error] {
   match model {
     devices.Block(device) => {
       device.file.sync()?
-      Ok(bytes.concat([backing(device)?, device.identity]))
+      Ok(bytes.concat([backing(device, device.file.size()?)?, device.identity]))
     }
     devices.Net(device) => Ok(bytes.from_text(json.encode(Network(
       received: device.received.base64(), accepted: device.accepted, pending_tx: device.pending_tx.base64(),
@@ -64,7 +63,7 @@ pure valid(chain: ring.Chain, size: Int, ranges: List[guest.Range], writable: Bo
   total > 0
 }
 
-proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, active: Bool) -> Result[devices.Model, Error] {
+proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, activated: Bool) -> Result[devices.Model, Error] {
   let invalid = errors.VmmError.Invalid("network snapshot")
   if data.len() > 262144 { return Err(invalid) }
   guard let text = data.utf8() else { return Err(invalid) }
@@ -80,26 +79,51 @@ proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: Lis
     if !queues[1].ready or !valid(chain, queues[1].size, ranges, false) { return Err(invalid) }
     if (chain.buffers |> map .length |> sum()) != pending_tx.len() { return Err(invalid) }
   }
+  if (saved.accepted != null) != activated { return Err(invalid) }
+  if !balanced(queues[0], saved.rx_chains.len()) or !balanced(queues[1], if saved.pending_chain == null { 0 } else { 1 }) { return Err(invalid) }
+  let minimum = if accepted.bit_and(32768) != 0 { 12 } else if accepted.bit_and(1408) != 0 { 65562 } else { 1526 }
+  var capacity = 0
   var descriptors = 0
   for chain in saved.rx_chains {
     descriptors += chain.buffers.len()
     if descriptors > queues[0].size { return Err(invalid) }
     if !queues[0].ready or !valid(chain, queues[0].size, ranges, true) { return Err(invalid) }
+    let length = chain.buffers |> map .length |> sum()
+    if length < minimum or length > 4294967295 - capacity { return Err(invalid) }
+    capacity += length
   }
   var restored = device
   if let features = saved.accepted {
     if features != accepted { return Err(invalid) }
     restored = nic.activate(device, features)?
-  } else if active or !received.is_empty() or !pending_tx.is_empty() or !saved.rx_chains.is_empty() { return Err(invalid) }
+  } else if saved.rx_stopped or saved.tx_stopped or !received.is_empty() or !pending_tx.is_empty() or !saved.rx_chains.is_empty() { return Err(invalid) }
   Ok(devices.Net({...restored, received, pending_tx, pending_chain: saved.pending_chain, tx_stopped: saved.tx_stopped,
     rx_stopped: saved.rx_stopped, rx_chains: saved.rx_chains}))
 }
 
+pure balanced(queue: ring.Queue, retained: Int) -> Bool {
+  queue.settled == queue.next_used and queue.next_available == (queue.next_used + retained) % 65536
+}
+
+## An unacknowledged reset must still have a published event in the used ring.
+export proc require_event(queue: ring.Queue, ram: guest.Memory, activated: Bool) -> Result[Unit, Error] {
+  let invalid = errors.VmmError.Invalid("unpublished vsock reset")
+  if !activated or !queue.ready or !balanced(queue, 0) or ring.validate(queue, ram.ranges) is Err(_) { return Err(invalid) }
+  let used = guest.read(ram, queue.device, 4 + queue.size * 8)?
+  let at = 4 + 8 * ((queue.next_used + 65535) % queue.size)
+  if bytes.unpack_le(used, 2, offset: 2)? != queue.next_used or bytes.unpack_le(used, 4, offset: at)? >= queue.size or
+    bytes.unpack_le(used, 4, offset: at + 4)? < 4 { return Err(invalid) }
+  Ok(())
+}
+
 ## Restores the saved model on fresh handles. Existing vsock streams cannot migrate.
-export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, active: Bool) -> Result[devices.Model, Error] {
+export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, activated: Bool) -> Result[devices.Model, Error] {
   match model {
     devices.Block(device) => {
-      if data.len() != 40 + device.config.len() + 20 or data[..data.len() - 20] != backing(device)? {
+      if queues[0].ready and !balanced(queues[0], 0) { return Err(errors.VmmError.Invalid("unfinished block request")) }
+      let size = device.file.size()?
+      if data.len() != 40 + device.config.len() + 20 or data[..8] != bytes.pack_le(size, 8)? or
+        data[..data.len() - 20] != backing(device, size)? {
         return Err(errors.VmmError.Invalid("snapshot disk identity"))
       }
       let identity = data[data.len() - 20..]
@@ -111,12 +135,12 @@ export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue],
       }
       Ok(devices.Block({...device, identity}))
     }
-    devices.Net(device) => network(device, data, queues, ranges, accepted, active)
+    devices.Net(device) => network(device, data, queues, ranges, accepted, activated)
     devices.Vsock(device) => {
       if data.len() != 6 { return Err(errors.VmmError.Invalid("vsock snapshot")) }
       let reset = bytes.unpack_le(data, 1, offset: 4)?
       let ack = bytes.unpack_le(data, 1, offset: 5)?
-      if reset + ack > 1 { return Err(errors.VmmError.Invalid("vsock reset state")) }
+      if reset + ack > 1 or (ack == 1 and (!activated or !queues[2].ready)) { return Err(errors.VmmError.Invalid("vsock reset state")) }
       let socket = {...device, next_port: bytes.unpack_le(data, 4)?, reset_event: reset == 1, event_ack: ack == 1}
       Ok(devices.Vsock(if socket.event_ack or socket.reset_event { socket } else { vsock.transport_reset(socket) }))
     }

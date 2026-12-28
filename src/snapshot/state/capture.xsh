@@ -50,6 +50,19 @@ proc msr_indices(vm: kvm.Vm) -> Result[List[Int], Error] {
   Ok([index for index in indices if serializable(index)])
 }
 
+# KVM may clear a deadline before the interrupt reaches the guest.
+pure repair_deadline(indices: List[Int], rows: Bytes) -> Result[Bytes, Error] {
+  var tsc = b""
+  var deadline = 0
+  for i in range(indices.len()) {
+    let at = 16 + 16 * i
+    if indices[i] == 16 { tsc = rows[at..at + 8] }
+    if indices[i] == DEADLINE { deadline = at }
+  }
+  if deadline == 0 or tsc.is_empty() or rows[deadline..deadline + 8] != bytes.zero(8)? { return Ok(rows) }
+  Ok(bytes.concat([rows[..deadline], tsc, rows[deadline + 8..]]))
+}
+
 proc processor(vcpu: kvm.Vcpu, indices: List[Int]) -> Result[format.Processor, Error] {
   let c = linux.net_constants()
   # GET_MP_STATE may accept APIC events and change the registers being captured.
@@ -67,7 +80,8 @@ proc processor(vcpu: kvm.Vcpu, indices: List[Int]) -> Result[format.Processor, E
   let features = cpuid[..8 + count * 40]
   require_shadow_stack_absent(features, special_registers)?
   let entries = [bytes.concat([bytes.pack_le(index, 4)?, bytes.zero(12)?]) for index in indices]
-  let msrs = linux.ioctl(vcpu.fd, c.KVM_GET_MSRS, bytes.concat([bytes.pack_le(entries.len(), 4)?, bytes.zero(4)?, @entries]), 8 + entries.len() * 16)?
+  let rows = linux.ioctl(vcpu.fd, c.KVM_GET_MSRS, bytes.concat([bytes.pack_le(entries.len(), 4)?, bytes.zero(4)?, @entries]), 8 + entries.len() * 16)?
+  let msrs = repair_deadline(indices, rows)?
   let events = linux.ioctl(vcpu.fd, c.KVM_GET_VCPU_EVENTS, b"", 64)?
   Ok(format.Processor(id: vcpu.id, registers:, special_registers:, extended_state:, extended_control:, debug_registers:,
     local_apic:, events:, run_state:, features:, msrs:, tsc_khz:))
@@ -103,6 +117,9 @@ export proc require_compatible(vm: kvm.Vm, state: format.State) -> Result[Unit, 
   format.require_layout(state)?
   require_xsave(vm)?
   if vm.vcpus.len() != state.processors.len() { return Err(errors.VmmError.Unsupported("processor count")) }
+  for id in range(3) {
+    if bytes.unpack_le(state.platform.interrupt_chips[id], 4)? != id { return Err(errors.VmmError.Invalid("interrupt chip number")) }
+  }
   let raw = kvm.supported_cpuid(vm)?
   let offered = bytes.concat([bytes.pack_le(raw.len() / 40, 4)?, bytes.zero(4)?, raw])
   let indices = msr_indices(vm)?
@@ -130,7 +147,6 @@ export proc restore(vm: kvm.Vm, state: format.State) -> Result[Unit, Error] {
   let clock = state.platform.clock
   command(vm.fd, c.KVM_SET_CLOCK, bytes.concat([clock[..8], bytes.zero(4)?, clock[12..]]))?
   for id in range(3) {
-    if bytes.unpack_le(state.platform.interrupt_chips[id], 4)? != id { return Err(errors.VmmError.Invalid("interrupt chip number")) }
     command(vm.fd, c.KVM_SET_IRQCHIP, state.platform.interrupt_chips[id])?
   }
   var deadlines: List[Bytes] = []
