@@ -1,0 +1,248 @@
+##! Runs the campaign: lanes.xsh COMMAND ...
+##!
+##!   init                       grade HEAD and open the campaign
+##!   status                     what counts, what is claimed and what is ready
+##!   claim UNIT                 give the unit a lane, .work/wt/UNIT on lane/UNIT
+##!   grade UNIT                 grade the lane as landing would, without effect
+##!   approve UNIT REVIEWER FILE sign the review in FILE for the lane as it is
+##!   land UNIT                  move the lane to main, grade it and advance main
+##!   release UNIT               give up a claim; the lane stays
+##!   epoch                      adopt HEAD with another evaluator or other shared files
+##!   publish                    push main to origin
+##!
+##! Landed state, reviews and the signing key are in ~/.local/state/xvmm, or where
+##! XVMM_STATE says. See docs/lanes.md.
+
+use hillclimb
+
+type Case = {profile: Str, id: Str, outcome: Str}
+type Report = {cases: List[Case]}
+type Delta = {required: Int, native: Int, gained: List[Str], remaining: List[Str]}
+type Scope = {paths: List[Str], cases: List[Str]}
+type Plan = {units: Map[Scope]}
+type Brief = {unit: Str, scope: Scope, remaining: List[Str], incorrect: Int}
+type Lease = {base: Str, nonce: Str}
+type Overview = {base: Str, controller: Str, claims: Map[Lease], delta: Delta, ready: List[Brief]}
+
+const MAIN = "refs/heads/main"
+const STATE = "refs/hillclimb/state"
+const LANDED = "refs/xvmm/main"
+# A busy host can make a case too slow. A real regression fails every time.
+const ATTEMPTS = 3
+const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve UNIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish"
+
+let root = process.script_path()?.resolve()?.parent().parent()
+let state = fp"{env.get_or("XVMM_STATE", f"{env.get("HOME")?}/.local/state/xvmm")?}"
+let store = state / "store.git"
+let trust = state / "trust"
+let key = state / "key"
+let runtime = applet.current_exe()?
+let controller = cd (root) { hillclimb.resolve()? }?
+
+proc revision(repository: Path, name: Str) -> Result[Str] { Ok((run.text git -C $repository rev-parse --verify --quiet $name).trim()) }
+
+proc control(words: List[Str]) -> Result[Str] {
+  let runner = controller / "tools/hillclimb/runner.xsh"
+  let done = run.capture --text $runtime $runner -- $store $trust @words
+  fail (done.stderr.trim()) unless done.status.ok
+  Ok(done.stdout)
+}
+
+proc overview() -> Result[Overview] { Ok(json.decode(control(["status"])?)?.require(Overview)?) }
+
+# The cases that count at a landed commit.
+proc natives(base: Str) -> Result[List[Str]] {
+  let text = run.text git -C $store cat-file blob f"refs/hillclimb/reports/{base}"
+  Ok([f"{row.profile}:{row.id}" for row in json.decode(text)?.require(Report)?.cases if row.outcome == "native"])
+}
+
+# Makes the evaluator of a commit the one that grades. The same tree gives the
+# same commit everywhere.
+proc adopt(commit: Str) {
+  if ! trust.exists()? { run git init --quiet --initial-branch main $trust }
+  run git -C $trust fetch --quiet --no-tags $root $commit
+  let date = (run.text git -C $root show --no-patch --format=%cI $commit).trim()
+  let who = {name: "xvmm", email: "xvmm"}
+  let adopted = env ({
+    GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_COMMITTER_DATE: date,
+  }) { (run.text git -C $trust commit-tree f"{commit}:conformance" -m f"evaluator of {commit}").trim() }?
+  run git -C $trust update-ref $MAIN $adopted
+}
+
+# HEAD of this clone, when nothing in it is left uncommitted.
+proc committed() -> Result[Str] {
+  fail "commit or remove the changes in this tree first" unless (run.text git -C $root status --porcelain --untracked-files=all).is_empty()
+  revision(root, "HEAD")
+}
+
+proc open() {
+  fail f"{store} exists; use epoch to change the evaluator" if store.exists()?
+  let head = committed()?
+  state.mkdir(parents: true)
+  run chmod 700 $state
+  if ! key.exists()? { run ssh-keygen -q -t ed25519 -N "" -C xvmm-coordinator -f $key }
+  let signer = f"xvmm-coordinator namespaces=\"xvmm-review\" {(state / "key.pub").read_text()?.trim()}"
+  fail f"commit conformance/reviewers with the line {signer}" unless signer in (root / "conformance/reviewers").read_text()?
+  run git init --quiet --bare --ref-format=reftable --initial-branch main $store
+  run git -C $store fetch --quiet --no-tags $root f"{head}:{MAIN}"
+  adopt(head)
+  let opened = control(["init"])
+  if opened is Err(_) { store.remove() }
+  let _ = opened?
+  show()
+}
+
+proc show() {
+  let {base, claims, delta, ready, ..} = overview()?
+  print f"main {base}: {delta.native} of {delta.required} cases count"
+  let passed = natives(base)?
+  let plan = json.read(root / "conformance/plan.json")?.require(Plan)?
+  for {key, value} in plan.units {
+    let done = [id for id in value.cases if id in passed].len()
+    let phase = if key in claims { "claimed" } else if done == value.cases.len() { "complete" } else if ready |> any { .unit == key } { "ready" } else { "waits" }
+    print f"  {key}: {done} of {value.cases.len()}, {phase}"
+  }
+}
+
+proc lane(unit: Str) -> Result[Path] {
+  fail f"{unit} is no unit name" unless rx"^[a-z][a-z0-9-]*$".matches(unit)
+  Ok(root / ".work/wt" / unit)
+}
+
+# Claims the unit for the current main. A claim goes stale with every landing.
+proc hold(unit: Str) -> Result[Str] {
+  let {base, claims, ..} = overview()?
+  if unit in claims {
+    if claims[unit].base == base { return Ok(claims[unit].nonce) }
+    let _ = control(["recover", "--unit", unit, "--lease", claims[unit].nonce])?
+  }
+  let _ = control(["claim", "--unit", unit])?
+  Ok(overview()?.claims[unit].nonce)
+}
+
+# Moves the lane onto main and gives its head to the store.
+proc align(unit: Str) -> Result[Str] {
+  let place = lane(unit)?
+  fail f"{unit} has no lane; claim it" unless place.exists()?
+  fail f"uncommitted work in {place}" unless (run.text git -C $place status --porcelain --untracked-files=all).is_empty()
+  run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
+  let moved = run.capture --text git -C $place rebase --quiet $LANDED
+  if ! moved.status.ok {
+    run git -C $place rebase --abort
+    fail f"{unit} conflicts with main: {moved.stderr.trim()}"
+  }
+  run git -C $store fetch --quiet --no-tags $root f"+refs/heads/lane/{unit}:refs/heads/lane/{unit}"
+  revision(place, "HEAD")
+}
+
+proc begin(unit: Str) {
+  let place = lane(unit)?
+  let _ = hold(unit)?
+  if ! place.exists()? {
+    run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
+    run git -C $root worktree add --quiet -b f"lane/{unit}" $place $LANDED
+  }
+  let scope = json.read(root / "conformance/plan.json")?.require(Plan)?.units[unit]
+  let passed = natives(revision(store, MAIN)?)?
+  print f"unit {unit}"
+  print f"tree {place}"
+  print f"may change {scope.paths.join(" ")}"
+  print f"open {[id for id in scope.cases if id not in passed].join(" ")}"
+}
+
+proc attempt(words: List[Str]) -> Result[Delta] {
+  for count in range(1, ATTEMPTS + 1) {
+    match control(words) {
+      Ok(text) => { return Ok(json.decode(text)?.require(Delta)?) }
+      Err(problem) => {
+        fail (problem.message) unless "native regression" in problem.message and count < ATTEMPTS
+        eprint f"attempt {count}: {problem.message.lines()[0]}"
+      }
+    }
+  }
+  fail "no attempt succeeded"
+}
+
+proc tell(unit: Str, delta: Delta) {
+  let scope = json.read(root / "conformance/plan.json")?.require(Plan)?.units[unit]
+  let left = [id for id in scope.cases if id in delta.remaining]
+  print f"gained {delta.gained.len()}: {delta.gained.join(" ")}"
+  print f"open {left.len()}: {left.join(" ")}"
+}
+
+proc grade(unit: Str) { tell(unit, attempt(["run", "--head", align(unit)?])?) }
+
+proc approve(unit: Str, reviewer: Str, text: Path) {
+  let head = align(unit)?
+  let base = revision(store, MAIN)?
+  let evaluator = revision(trust, "HEAD")?
+  let script = root / "conformance/sign.xsh"
+  run $runtime $script -- $key $store $base $head $evaluator $reviewer $text
+  print f"approved {base}..{head}"
+}
+
+proc land(unit: Str) {
+  let head = align(unit)?
+  let lease = hold(unit)?
+  tell(unit, attempt(["land", "--unit", unit, "--head", head, "--lease", lease])?)
+  run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
+  print f"main is {head}"
+}
+
+proc release(unit: Str) {
+  guard let held = overview()?.claims.get(unit) else { fail f"nobody holds {unit}" }
+  let _ = control(["recover", "--unit", unit, "--lease", held.nonce])?
+}
+
+# Replaces main and the evaluator. Every case that counted must still count.
+proc renew() {
+  let head = committed()?
+  let base = revision(store, MAIN)?
+  let evaluator = revision(trust, "HEAD")?
+  run git -C $store fetch --quiet --no-tags $root f"+{head}:refs/xvmm/next"
+  run git -C $store merge-base --is-ancestor $base $head
+  let before = natives(base)?
+  let place = f"refs/xvmm/epochs/{evaluator}-{base}"
+  let saved = {state: revision(store, STATE)?, report: revision(store, f"refs/hillclimb/reports/{base}")?}
+  transact([
+    f"update {place}/state {saved.state}", f"update {place}/report {saved.report}", f"delete {STATE}", f"delete refs/hillclimb/reports/{base}",
+    f"update {MAIN} {head} {base}",
+  ])
+  adopt(head)
+  let opened = control(["init"])
+  let lost = if opened is Ok(_) { let passed = natives(head)?; [id for id in before if id not in passed] } else { [] }
+  if opened is Ok(_) and lost.is_empty() { return show() }
+  let undo = if opened is Ok(_) { [f"delete {STATE}", f"delete refs/hillclimb/reports/{head}"] } else { [] }
+  transact([@undo, f"update {MAIN} {base} {head}"])
+  transact([f"create {STATE} {saved.state}", f"create refs/hillclimb/reports/{base} {saved.report}"])
+  run git -C $trust update-ref $MAIN $evaluator
+  let _ = opened?
+  fail f"the new epoch loses {lost.join(" ")}"
+}
+
+proc transact(changes: List[Str]) {
+  let text = bytes.from_text(f"{changes.join("\n")}\n")
+  let _ = process.run(process.command_argv("git", ["git", "-C", store.display(), "update-ref", "--stdin"], stdin: text))?
+}
+
+proc publish() {
+  let origin = (run.text git -C $root remote get-url --push origin).trim()
+  run git -C $store push --quiet $origin f"{MAIN}:{MAIN}"
+}
+
+match args {
+  ["init"] => open()
+  ["status"] => show()
+  ["claim", unit] => begin(unit)
+  ["grade", unit] => grade(unit)
+  ["approve", unit, reviewer, text] => approve(unit, reviewer, fp"{text}")
+  ["land", unit] => land(unit)
+  ["release", unit] => release(unit)
+  ["epoch"] => renew()
+  ["publish"] => publish()
+  else => {
+    eprint (USAGE)
+    exit 2
+  }
+}
