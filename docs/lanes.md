@@ -109,13 +109,13 @@ After validating the queues, the board calls `nic.activate` with the driver's ac
 
 ## For the coordinator
 
-`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Commit that public line in the disposable clone, then repeat `init`. Never copy a trial key into a real campaign.
+`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. For a new disposable rehearsal only, the first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Commit that public line in the disposable clone, then repeat `init`. Never copy a trial key into a real campaign.
 
 Run `review evaluator` and give the reviewer its output and the corresponding evaluator tree from the trust repository. The three hashes are the base, head and evaluator. For evaluator approval all three are the evaluator commit. Require the reviewer to return that exact line first, followed by their findings. Check the author and reviewer IDs against the agent sessions outside the checkout and save the report unchanged. Run `approve evaluator AUTHOR REVIEWER FILE`. The coordinator attests to their identities. The signature alone cannot authenticate a worker sharing the coordinator's account.
 
 Version 2 stores one signed review bundle under `store.git/reviews/v2`. Older approvals cannot establish the exact base and head. Keep them for comparison and obtain new reviews. A changed evaluator requires fresh approval. Claims require every case in the unit to be frozen.
 
-For an owner-authorized XV0 trial, land a reviewed gain after initialization or an epoch. In the coordinator clone run `git merge --ff-only refs/xvmm/main` after landing, then `bootstrap/buildlib-tasks dev/tasks.xsh run preflight`. It requires the landing receipt at the current head, verifies the signed report and compares both complete scores in both directions. An initial grade alone cannot pass. Keep the scratch branch and its origin separate from the product repository.
+For a new campaign or rehearsal, land a reviewed gain after initialization or an epoch. In the coordinator clone run `git merge --ff-only refs/xvmm/main` after landing, then `bootstrap/buildlib-tasks dev/tasks.xsh run preflight`. It requires the landing receipt at the current head, verifies the signed report and compares both complete scores in both directions. An initial grade alone cannot pass. Keep the scratch branch and its origin separate from the product repository.
 
 ```sh
 bootstrap/buildlib-tasks dev/lanes.xsh status
@@ -139,9 +139,9 @@ bootstrap/buildlib-tasks dev/lanes.xsh publish
 
 For a block candidate, run `tests/host/replacement.xsh` on the KVM host. A failed interrupt must retain the old backing and release the candidate. A successful switch must update both machine descriptions and retire only the old file. With net and vsock present, run `tests/host/service.xsh` to check saturated queues, wrap, merged receive recovery and a stalled writer alongside readable input. Run `tests/host/vsock.xsh` for credit, shutdown and connection reuse. Run `tests/host/msi.xsh` on KVM for signed address submission. With PCI and vsock present, run `tests/host/pci.xsh` for indirect access, queue service and reset. Successful PCI activation schedules each ready queue once so work posted before DRIVER_OK needs no further kick. Reset after FAILED or NEEDS_RESET must also release device resources and queued retries.
 
-Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. Use the latest host tests from the readiness branch. These checks require the corresponding implementations and earn no IDs.
+Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. Run the host tests from the reviewed campaign tree. For x86 boot, run `tests/host/acpi.xsh` to check both root checksums, linked tables, processor bounds and APIC entries. These checks require the corresponding implementations and earn no IDs.
 
-For PCI also run the trusted [subword guest](../tests/host/pci-subword.xsh) from the readiness root on Threadripper. Set `runtime` to the verified campaign XSH, `reference` to the pinned x86 Firecracker executable and `subject` to the clean candidate directory. Use a private TMPDIR. Both monitors must return the same literal transcript. With four bytes selected, narrow reads slice the aligned PCI_CFG register, including through the port path. A read crossing a dword returns all ones. Writes deliver the supplied bytes at the selected BAR offset even from another byte lane.
+For PCI also run the trusted [subword guest](../tests/host/pci-subword.xsh) from the campaign root on Threadripper. Set `runtime` to the verified campaign XSH, `reference` to the pinned x86 Firecracker executable and `subject` to the clean candidate directory. Use a private TMPDIR. Both monitors must return the same literal transcript. With four bytes selected, narrow reads slice the aligned PCI_CFG register, including through the port path. A read crossing a dword returns all ones. Writes deliver the supplied bytes at the selected BAR offset even from another byte lane.
 
 ```sh
 (
