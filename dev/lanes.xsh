@@ -28,7 +28,7 @@ const MAIN = "refs/heads/main"
 const STATE = "refs/hillclimb/state"
 const LANDED = "refs/xvmm/main"
 # A busy host can make a case too slow. A real regression fails every time.
-const ATTEMPTS = 3
+const ATTEMPTS = 2
 const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve UNIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish"
 
 let root = process.script_path()?.resolve()?.parent().parent()
@@ -44,8 +44,15 @@ proc revision(repository: Path, name: Str) -> Result[Str] { Ok((run.text git -C 
 proc control(words: List[Str]) -> Result[Str] {
   let runner = controller / "tools/hillclimb/runner.xsh"
   let done = run.capture --text $runtime $runner -- $store $trust @words
-  fail (done.stderr.trim()) unless done.status.ok
+  fail (reason(done.stderr)) unless done.status.ok
   Ok(done.stdout)
+}
+
+# What went wrong, without where in the scripts it was noticed.
+pure reason(text: Str) -> Str {
+  let lines = text.trim().lines()
+  let end = [index for index in range(lines.len()) if lines[index].starts_with("executable: ")].get(0) ?? lines.len()
+  lines[..end].join("\n").replace("err: validation: ", with: "")
 }
 
 proc overview() -> Result[Overview] { Ok(json.decode(control(["status"])?)?.require(Overview)?) }
@@ -182,8 +189,18 @@ proc approve(unit: Str, reviewer: Str, text: Path) {
   print f"approved {base}..{head}"
 }
 
+# The controller asks again after it graded; this only saves the time.
+proc require_approval(head: Str) {
+  let script = root / "conformance/review.xsh"
+  let base = revision(store, MAIN)?
+  let evaluator = revision(trust, "HEAD")?
+  let asked = run.capture --text $runtime $script -- $store $base $head $evaluator
+  fail (reason(asked.stderr)) unless asked.status.ok
+}
+
 proc land(unit: Str) {
   let head = align(unit)?
+  require_approval(head)
   let lease = hold(unit)?
   tell(unit, attempt(["land", "--unit", unit, "--head", head, "--lease", lease])?)
   run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
@@ -231,18 +248,25 @@ proc publish() {
   run git -C $store push --quiet $origin f"{MAIN}:{MAIN}"
 }
 
-match args {
-  ["init"] => open()
-  ["status"] => show()
-  ["claim", unit] => begin(unit)
-  ["grade", unit] => grade(unit)
-  ["approve", unit, reviewer, text] => approve(unit, reviewer, fp"{text}")
-  ["land", unit] => land(unit)
-  ["release", unit] => release(unit)
-  ["epoch"] => renew()
-  ["publish"] => publish()
-  else => {
-    eprint (USAGE)
-    exit 2
+proc perform() {
+  match args {
+    ["init"] => open()
+    ["status"] => show()
+    ["claim", unit] => begin(unit)
+    ["grade", unit] => grade(unit)
+    ["approve", unit, reviewer, text] => approve(unit, reviewer, fp"{text}")
+    ["land", unit] => land(unit)
+    ["release", unit] => release(unit)
+    ["epoch"] => renew()
+    ["publish"] => publish()
+    else => {
+      eprint (USAGE)
+      exit 2
+    }
   }
+}
+
+if let Err(problem) = perform() {
+  eprint f"lanes.xsh: {problem.message}"
+  exit 1
 }
