@@ -73,6 +73,7 @@ assert unix.read_fd(client, 1)? == b"x"
 let other = vsock.Packet(host_port: 10, guest_port: 7, kind: vsock.Reset)
 let reset = send(ram, {...granted, pending: [@granted.pending, other]}, 3)?
 assert reset.connections.is_empty() and reset.pending == [other]
+assert unix.read_fd(client, 1)?.is_empty()
 print "buffered order and reset isolation passed"
 
 let waiting = unix.connect_stream(path, 1s)?
