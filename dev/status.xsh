@@ -46,6 +46,8 @@ assert validate_row("x\tunknown\twhy", ids, {}) is Err(_)
 assert validate_row("x\texclude\twhy", ids, {x: true}) is Err(_)
 print f"Firecracker functions={seen.len()} {json.encode(counts)?}"
 let frozen = json.read(p"conformance/expected.json")?.require(Frozen)?.cases
+assert "L-X86:API/refuse-uffd" in graph.units["snapshot"].cases
+assert frozen["L-X86:CONSUMER/linux-restore"].transcript != frozen["L-X86:CONSUMER/linux-isolation"].transcript
 for profile in ["L-X86", "L-ARM", "M-ARM", "U"] {
   let required = [id for id in ids if id.starts_with(f"{profile}:")]
   print f"{profile} required={required.len()} frozen={[id for id in required if id in frozen].len()}"

@@ -6,7 +6,7 @@ use session
 
 # What decides a case: tests of the pinned Laputa, by the backend they run with.
 # Laputa has fewer tests than there are cases, so some decide two.
-type Trial = {backend: Str, tests: List[Str]}
+type Trial = {backend: Str, tests: List[Str], trace_restore: Bool = false}
 
 const JOURNAL = "tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward"
 const ISOLATION = "tests/system/trust_guest.xsh::firecracker_restores_share_no_writable_state_or_identity"
@@ -24,7 +24,7 @@ pure trial(name: Str) -> Result[Trial] {
     "cold-linux" => Ok(Trial(backend: COLD, tests: [JOURNAL]))
     "linux-trust" => Ok(Trial(backend: RESTORED, tests: [JOURNAL]))
     "linux-barrier" => Ok(Trial(backend: RESTORED, tests: [REUSE]))
-    "linux-restore" => Ok(Trial(backend: RESTORED, tests: [ISOLATION]))
+    "linux-restore" => Ok(Trial(backend: RESTORED, tests: [ISOLATION], trace_restore: true))
     "linux-isolation" => Ok(Trial(backend: RESTORED, tests: [ISOLATION]))
     "linux-cache" => Ok(Trial(backend: RESTORED, tests: [@[f"tests/system/firecracker_barrier.xsh::barrier_key_{key}" for key in KEYS], REUSE]))
     "linux-cleanup" => Ok(Trial(backend: COLD, tests: [DEATH]))
@@ -42,8 +42,21 @@ const LATE = "API socket did not accept connections"
 const ATTEMPTS = 3
 # The root has no commands but busybox. Runs a program; if it fails or hangs, shows the ends of what its guests and
 # monitors said. All they write goes to memory, so that no disk delays them.
-const WATCHED = """busybox timeout 100 "$@" && exit
+const WATCHED = """busybox timeout 100 "$@"
 status=$?
+if [ "$status" = 0 ]; then
+  [ "$0" = restore ] || exit 0
+  cd /tmp/xsh-test-*-firecracker_restores_share_no_writable_state_or_identity || exit 1
+  for part in work a b; do
+    set -- firecracker-isolation-"$part"-*
+    [ "$#" = 1 ] || exit 1
+    if [ "$part" = work ]; then set -- "$1"/initramfs.cpio.barrier-source-*; fi
+    [ "$#" = 1 ] && [ -f "$1/serial.log" ] || exit 1
+    echo "$part"
+    busybox grep -E 'BARRIER_READY|CUT witness' "$1/serial.log" | busybox tr -d '\r'
+  done
+  exit 0
+fi
 cd /tmp
 busybox find . -type f -size +0 '(' -name serial.log -o -name 'firecracker*.log' -o -name console -o -name log ')' | busybox sort | while read -r name; do
   echo "-- $name"
@@ -56,7 +69,7 @@ busybox tr -d '\r' < /tmp/console | busybox grep ^LAPUTA_ASTERINAS_"""
 const ASTERINAS = """{"boot-source":{"kernel_image_path":"/files/asterinas.elf","initrd_path":"/files/laputa-initramfs.cpio.gz","boot_args":"console=ttyS0 earlycon loglevel=error i8042.exist rdinit=/init"},"drives":[{"drive_id":"laputa-root","path_on_host":"/tmp/root.ext2","is_root_device":true,"is_read_only":false}],"machine-config":{"vcpu_count":2,"mem_size_mib":1024}}"""
 
 # Runs a program in Laputa's root directory and returns its output and status.
-proc perform(kit: guest.Kit, backend: Str, words: List[Str]) -> Result[Str] {
+proc perform(kit: guest.Kit, backend: Str, words: List[Str], trace_restore = false) -> Result[Str] {
   let root = kit.dir / "root"
   let monitor = fp"{root}{MONITOR}"
   monitor.parent().mkdir(parents: true)
@@ -72,7 +85,7 @@ proc perform(kit: guest.Kit, backend: Str, words: List[Str]) -> Result[Str] {
     "/usr/bin/bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net", "--die-with-parent", "--clearenv",
     "--cap-drop", "ALL", "--bind", root.display(), "/", "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc", "--dev-bind", "/dev/kvm", "/dev/kvm",
     "--ro-bind", "/sys/module", "/sys/module", "--ro-bind", kit.files.display(), "/files", @binds, "--remount-ro", "/",
-    "--chdir", "/laputa", "--", "/bin/env", @variables, "/bin/sh", "-c", WATCHED, "watched", @words,
+    "--chdir", "/laputa", "--", "/bin/env", @variables, "/bin/sh", "-c", WATCHED, if trace_restore { "restore" } else { "watched" }, @words,
   ])?
   defer session.close(running)?
   let status = session.finished(running, PATIENCE)?
@@ -90,11 +103,11 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     (root / "config.json").write(ASTERINAS)
     return perform(kit, COLD, ["/bin/sh", "-c", COLD_ASTERINAS, MONITOR])
   }
-  let {backend, tests} = trial(name)?
+  let {backend, tests, trace_restore} = trial(name)?
   let selection = collect { for id in tests { yield @["--exact-id", id] } }
   var ending = ""
   for _ in range(ATTEMPTS) {
-    ending = perform(kit, backend, ["/host/xsht", "test", "--jobs", "1", "--timeout", "240s", "--keep-temp", @selection])?
+    ending = perform(kit, backend, ["/host/xsht", "test", "--jobs", "1", "--timeout", "240s", "--keep-temp", @selection], trace_restore:)?
     if LATE not in ending { break }
   }
   Ok(ending)

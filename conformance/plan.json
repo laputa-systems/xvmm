@@ -177,7 +177,6 @@
         "L-X86:API/refuse-entropy",
         "L-X86:API/refuse-rate-limit",
         "L-X86:API/refuse-huge-pages",
-        "L-X86:API/refuse-uffd",
         "L-X86:API/refuse-passthrough",
         "L-X86:CFG/log-path",
         "L-X86:CFG/warning-level",
@@ -427,6 +426,7 @@
       "cases": [
         "L-X86:API/create",
         "L-X86:API/load",
+        "L-X86:API/refuse-uffd",
         "L-X86:API/override",
         "L-X86:API/refuse-external-state",
         "L-X86:VSOCK/snapshot-disconnect",
