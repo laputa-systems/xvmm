@@ -18,4 +18,7 @@ if args != ["status"] {
 env ({XSH_MODULE_PATH: f"{modules}"}) {
   run --timeout=15s $runtime dev/status.xsh
 }
-exit 1 if args == ["preflight"]
+if args == ["preflight"] {
+  run --timeout=900s $runtime conformance/controls.xsh -- .
+  run --timeout=60s $runtime dev/lanes.xsh -- preflight
+}

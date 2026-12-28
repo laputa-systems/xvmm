@@ -4,11 +4,13 @@
 ##!   status                     what counts, what is claimed and what is ready
 ##!   claim UNIT                 give the unit a lane, .work/wt/UNIT on lane/UNIT
 ##!   grade UNIT                 grade the lane as landing would, without effect
-##!   approve UNIT REVIEWER FILE sign the review in FILE for the lane as it is
+##!   approve UNIT REVIEWER FILE sign the review in FILE for the lane as it is, or
+##!                              for the evaluator when UNIT is the word evaluator
 ##!   land UNIT                  move the lane to main, grade it and advance main
 ##!   release UNIT               give up a claim; the lane stays
 ##!   epoch                      adopt HEAD with another evaluator or other shared files
 ##!   publish                    push main to origin
+##!   preflight                  whether the evidence for opening lanes is complete
 ##!
 ##! Landed state, reviews and the signing key are in ~/.local/state/xvmm, or where
 ##! XVMM_STATE says. See docs/lanes.md.
@@ -29,7 +31,9 @@ const STATE = "refs/hillclimb/state"
 const LANDED = "refs/xvmm/main"
 # A busy host can make a case too slow. A real regression fails every time.
 const ATTEMPTS = 2
-const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve UNIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish"
+# The unit whose cases prove the first landing.
+const FIRST = "host"
+const USAGE = "lanes.xsh init | status | claim UNIT | grade UNIT | approve UNIT REVIEWER FILE | land UNIT | release UNIT | epoch | publish | preflight"
 
 let root = process.script_path()?.resolve()?.parent().parent()
 let state = fp"{env.get_or("XVMM_STATE", f"{env.get("HOME")?}/.local/state/xvmm")?}"
@@ -144,6 +148,7 @@ proc align(unit: Str) -> Result[Str] {
 }
 
 proc begin(unit: Str) {
+  require_evaluator()
   let place = lane(unit)?
   let _ = hold(unit)?
   if ! place.exists()? {
@@ -181,26 +186,38 @@ proc tell(unit: Str, delta: Delta) {
 proc grade(unit: Str) { tell(unit, attempt(["run", "--head", align(unit)?])?) }
 
 proc approve(unit: Str, reviewer: Str, text: Path) {
-  let head = align(unit)?
-  let base = revision(store, MAIN)?
   let evaluator = revision(trust, "HEAD")?
+  let own = unit == "evaluator"
+  let head = if own { stored_evaluator()? } else { align(unit)? }
+  let base = if own { head } else { revision(store, MAIN)? }
   let script = root / "conformance/sign.xsh"
   run $runtime $script -- $key $store $base $head $evaluator $reviewer $text
   print f"approved {base}..{head}"
 }
 
-# The controller asks again after it graded; this only saves the time.
-proc require_approval(head: Str) {
+# The commit of the evaluator, which the store has to know for an approval.
+proc stored_evaluator() -> Result[Str] {
+  run git -C $store fetch --quiet --no-tags $trust f"+{MAIN}:refs/xvmm/evaluator"
+  revision(store, "refs/xvmm/evaluator")
+}
+
+proc require_approval(base: Str, head: Str) {
   let script = root / "conformance/review.xsh"
-  let base = revision(store, MAIN)?
   let evaluator = revision(trust, "HEAD")?
   let asked = run.capture --text $runtime $script -- $store $base $head $evaluator
   fail (reason(asked.stderr)) unless asked.status.ok
 }
 
+# No lane is worth its work under an evaluator that nobody reviewed.
+proc require_evaluator() {
+  let evaluator = stored_evaluator()?
+  if let Err(problem) = require_approval(evaluator, evaluator) { fail f"the evaluator: {problem.message}" }
+}
+
 proc land(unit: Str) {
   let head = align(unit)?
-  require_approval(head)
+  # The controller asks again after it graded; this only saves the time.
+  require_approval(revision(store, MAIN)?, head)
   let lease = hold(unit)?
   tell(unit, attempt(["land", "--unit", unit, "--head", head, "--lease", lease])?)
   run git -C $root fetch --quiet --no-tags $store f"+{MAIN}:{LANDED}"
@@ -248,6 +265,19 @@ proc publish() {
   run git -C $store push --quiet $origin f"{MAIN}:{MAIN}"
 }
 
+proc preflight() {
+  fail "open the campaign with init first" unless store.exists()?
+  let head = committed()?
+  fail "main is not this commit; use epoch" unless revision(store, MAIN)? == head
+  fail "another evaluator grades; use epoch" unless revision(root, "HEAD:conformance")? == revision(trust, "HEAD^{tree}")?
+  require_evaluator()
+  let passed = natives(head)?
+  let lost = [id for id in json.read(root / "conformance/plan.json")?.require(Plan)?.units[FIRST].cases if id not in passed]
+  fail f"the first unit is open: {lost.join(" ")}" unless lost.is_empty()
+  show()
+  print "The evidence is complete. The owner decides whether lanes open."
+}
+
 proc perform() {
   match args {
     ["init"] => open()
@@ -259,6 +289,7 @@ proc perform() {
     ["release", unit] => release(unit)
     ["epoch"] => renew()
     ["publish"] => publish()
+    ["preflight"] => preflight()
     else => {
       eprint (USAGE)
       exit 2

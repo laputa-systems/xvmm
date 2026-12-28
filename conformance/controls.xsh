@@ -3,7 +3,7 @@
 ##! chosen cases. Each control grades a changed copy of the candidate or of the
 ##! evaluator with verify.xsh.
 
-use evidence
+use lib.evidence
 
 type Row = {profile: Str, id: Str, outcome: Str, reason: Str}
 type Report = {cases: List[Row]}

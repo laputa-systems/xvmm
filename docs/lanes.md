@@ -39,7 +39,7 @@ The reviewer reads every line and rejects a lane that does one of these.
 
 The test guest runs a list of operations. A result line is `INDEX=VALUE`, where INDEX is the hexadecimal position of the operation in the list: `2a=01` is what operation 42 read. `guest/probe.c` defines every operation. `U` cases call your module directly through a program in `conformance/units`, so their transcript shows returned values and `Unsupported`, `Invalid`, `State`, `Guest` or `Host`.
 
-When a transcript does not say why, read how the reference does it: `git clone --depth 1 --branch v1.19.0 https://github.com/firecracker-microvm/firecracker .work/tmp/firecracker`. Take the behavior, not the code. The virtio 1.2 specification, the Intel manual and the Linux headers are the other sources.
+When a transcript does not say why, read how the reference does it: `git clone --depth 1 --branch v1.19.0 https://github.com/firecracker-microvm/firecracker .work/tmp/firecracker`. Take the behavior, not the code. That clone and the Linux headers on the KVM host are the sources; do not use web tools, which end your run in some harnesses.
 
 ## How the monitor works
 
@@ -101,7 +101,7 @@ What the reference does that its transcripts do not explain. Numbers are hexadec
 
 ## For the coordinator
 
-`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`.
+`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`. Then have the evaluator reviewed and approve it with `approve evaluator REVIEWER FILE`; `claim` refuses to open a lane under an evaluator nobody approved, also after an `epoch` that changed it. `bootstrap/buildlib-tasks dev/tasks.xsh run preflight` checks all of this and the grader's own controls.
 
 ```sh
 bootstrap/buildlib-tasks dev/lanes.xsh status

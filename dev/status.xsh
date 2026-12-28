@@ -1,6 +1,8 @@
 use plan
 
-type Baseline = {plan: Str, inventory: Str, native: List[Str]}
+type Case = {transcript: List[Str]}
+type Frozen = {cases: Map[Case]}
+type Baseline = {plan: Str, inventory: Str}
 
 let manifest = p"conformance/plan.json"
 let inventory = p"conformance/upstream.tsv"
@@ -43,12 +45,9 @@ assert validate_row("x\treplay\tmissing", ids, {}) is Err(_)
 assert validate_row("x\tunknown\twhy", ids, {}) is Err(_)
 assert validate_row("x\texclude\twhy", ids, {x: true}) is Err(_)
 print f"Firecracker functions={seen.len()} {json.encode(counts)?}"
-if !baseline.native.is_empty() {
-  eprint "bootstrap refuses native claims without independent reports"
-  exit 1
-}
+let frozen = json.read(p"conformance/expected.json")?.require(Frozen)?.cases
 for profile in ["L-X86", "L-ARM", "M-ARM", "U"] {
   let required = [id for id in ids if id.starts_with(f"{profile}:")]
-  print f"{profile} native=0 required={required.len()}"
+  print f"{profile} required={required.len()} frozen={[id for id in required if id in frozen].len()}"
 }
-print "XV0 blocked. No worker claims. Next XV0.2 runtime and XV0.3 oracle evidence."
+print "dev/lanes.xsh status tells what counts."
