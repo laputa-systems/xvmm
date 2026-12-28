@@ -93,8 +93,8 @@ export proc build(description: machine.Machine) -> Result[Board, Error] {
     for slot in slots {
       if let Err(failure) = devices.close(slot.model) { cleanup += [failure] }
     }
-    # Releases the mapping when no guest-memory registration pinned it.
-    if let Err(failure) = ram.map.close() { cleanup += [failure] }
+    # Releases both mappings when no guest-memory registration pinned the RAM one.
+    if let Err(failure) = guest.release(ram) { cleanup += [failure] }
     let message = errors.combined(problem, cleanup)
     if registered { return Err(errors.BuildFailure.Pinned(message, source: problem, cleanup:), cause: problem) }
     if !cleanup.is_empty() { return Err(errors.BuildFailure.Unreleased(message, source: problem, cleanup:), cause: problem) }
@@ -286,7 +286,7 @@ export proc destroy(board: Board) -> Result[Unit, Error] {
   for slot in board.slots {
     if let Err(problem) = devices.close(slot.model) { cleanup += [problem] }
   }
-  if let Err(problem) = board.ram.map.close() { cleanup += [problem] }
+  if let Err(problem) = guest.release(board.ram) { cleanup += [problem] }
   if cleanup.is_empty() { return Ok(()) }
   if cleanup.len() == 1 { return Err(cleanup[0]) }
   Err(errors.VmmError.Host(errors.combined(cleanup[0], cleanup[1..])), cause: cleanup[0])

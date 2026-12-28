@@ -233,6 +233,7 @@ export proc write(chain: Chain, ram: guest.Memory, offset: Int, data: Bytes) -> 
   if stop > position { return Err(fault("write past the buffers")) }
   for placement in placements {
     ram.map.write_at(placement.at, data[placement.from .. placement.from + placement.length])?
+    guest.mark(ram, placement.at, placement.length)?
   }
   Ok(())
 }
