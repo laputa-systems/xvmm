@@ -10,6 +10,9 @@ if args != ["status"] {
   run --timeout=15s $runtime conformance/review-controls.xsh
   run --timeout=15s $runtime conformance/laputa-controls.xsh
   run --timeout=15s $runtime conformance/publication-controls.xsh
+  env ({XSH_MODULE_PATH: p"src".resolve()?.display()}) {
+    run --timeout=10s $runtime tests/host/files.xsh
+  }
   cd (controller) {
     run --timeout=30s $runtime tools/hillclimb/test.xsh
     env ({GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1"}) {

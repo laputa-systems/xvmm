@@ -18,9 +18,21 @@ const BAD_ARGUMENTS = 153
 # What the arguments name on the host.
 type Opened = {journal: log.Log, text: Str?, api: server.Server?}
 
+const MAX_CONFIG = 1048576
+
+proc configuration(path: Path) -> Result[Str] {
+  let file = fs.open_file(path.resolve()?, writable: false)?
+  defer file.close()?
+  let size = file.size()?
+  fail "configuration exceeds 1 MiB" if size > MAX_CONFIG
+  let bytes = file.read_at(0, size + 1)?
+  fail "configuration changed while reading" unless bytes.len() == size
+  bytes.utf8()
+}
+
 proc acquire(options: arguments.Options) -> Result[Opened] {
+  let text = if let path = options.configuration { configuration(path)? } else { null }
   let journal = log.change(log.Log(id: options.id), options.log, options.level)?
-  let text = if let path = options.configuration { path.read_text()? } else { null }
   Ok(Opened(journal:, text:, api: if let path = options.socket { server.open(path, options.payload)? } else { null }))
 }
 

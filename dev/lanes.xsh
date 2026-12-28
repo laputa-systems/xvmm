@@ -326,7 +326,7 @@ proc restore() {
 
 proc transact(changes: List[Str]) {
   let text = bytes.from_text(f"{changes.join("\n")}\n")
-  let _ = process.run(process.command_argv("git", ["git", "-C", store.display(), "update-ref", "--stdin"], stdin: text))?
+  let _ = process.run(process.command_argv("git", ["git", "-C", store.display(), "update-ref", "--stdin"], stdin: text, accept: [0]))?
 }
 
 proc publish() {

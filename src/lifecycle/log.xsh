@@ -9,7 +9,7 @@ const LEVELS = [["off"], ["error"], ["warning", "warn"], ["info"], ["debug"], ["
 export enum Severity { Failure, Notice }
 
 ## An open log. A null file keeps nothing.
-export type Log = {id: Str, file: Int? = null, level: Int = 0}
+export type Log = {id: Str, file: FsFile? = null, level: Int = 0, show_level: Bool = false, show_origin: Bool = false}
 
 ## The rank of a level name in any case.
 export pure rank(name: Str) -> Result[Int, Error] {
@@ -19,13 +19,17 @@ export pure rank(name: Str) -> Result[Int, Error] {
 
 ## Continues with another file or level; null leaves that part as it is. What the
 ## file held is gone.
-export proc change(log: Log, path: Path?, level: Str?) -> Result[Log, Error] {
+export proc change(log: Log, path: Path?, level: Str?, show_level: Bool? = null, show_origin: Bool? = null) -> Result[Log, Error] {
   let chosen = if let name = level { rank(name)? } else { log.level }
-  guard let target = path else { return Ok({...log, level: chosen}) }
-  if ! target.exists()? or target.metadata()?.kind == "file" { target.write("") }
-  let file = unix.open_fd(target, write: true, flags: ["append"])?
+  let updated = {...log, level: chosen, show_level: show_level ?? log.show_level, show_origin: show_origin ?? log.show_origin}
+  guard let target = path else { return Ok(updated) }
+  let file = fs.open_file(target, create: true)?
+  if let Err(problem) = file.resize(0) {
+    let _ = file.close()
+    return Err(problem)
+  }
   close(log)
-  Ok({...log, file, level: chosen})
+  Ok({...updated, file: file})
 }
 
 ## Writes a message if the level admits it. A file that takes no more loses the
@@ -33,9 +37,13 @@ export proc change(log: Log, path: Path?, level: Str?) -> Result[Log, Error] {
 export proc record(log: Log, severity: Severity, message: Str) {
   let needed = match severity { Failure => 1, Notice => 3 }
   if let file = log.file {
-    if log.level >= needed { let _ = unix.write_all_fd(file, bytes.from_text(f"[{log.id}] {message.replace("\n", with: " ")}\n")) }
+    if log.level >= needed {
+      let level = if log.show_level { match severity { Failure => ":ERROR", Notice => ":INFO" } } else { "" }
+      let origin = if log.show_origin { ":lifecycle/events.xsh" } else { "" }
+      if let Ok(end) = file.size() { let _ = file.write_at(end, f"[{log.id}{level}{origin}] {message.replace("\n", with: " ")}\n") }
+    }
   }
 }
 
 ## Closes the file.
-export proc close(log: Log) -> Result[Unit, Error] { if let file = log.file { unix.close_fd(file) } }
+export proc close(log: Log) -> Result[Unit, Error] { if let file = log.file { file.close() } }

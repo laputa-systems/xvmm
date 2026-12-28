@@ -43,6 +43,10 @@ When a transcript does not say why, read how the reference does it: `git clone -
 
 ## How the monitor works
 
+Configuration files are regular files of at most 1 MiB. Resolve input symlinks before the nonblocking regular-file open. The runtime checks the descriptor. Block devices need separate runtime support. Logs use a single regular file handle for truncation and subsequent writes and reject a final symlink. Carry both logger display flags into the event loop.
+
+Represent unsupported memory backends as typed load requests. The event loop rejects them before opening any path, then completes the failed load and stops with status 1. Drain a terminal response with a finite deadline. A disconnected or stalled client must never prevent shutdown.
+
 One thread owns all state. `src/lifecycle/events.xsh` waits for processor exits, the console, the API and device descriptors. Processors run in the kernel and stop with an `Exit`. `board.xsh` routes an access to a port or device, `bus.xsh` to a register window or PCI function, and `devices.xsh` to a model.
 
 A model is a value and functions over it. A function takes the state and returns the new state with what the board has to do. It never raises an interrupt itself. `Err` from a model stops the machine, so guest mistakes must not become `Err` where the contract says so.

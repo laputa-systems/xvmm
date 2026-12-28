@@ -98,17 +98,17 @@ proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
       let after = outcome ?? before
       let failure = match outcome { Ok(_) => null, Err(problem) => problem.message }
       let completed = routes.completed(after.control, effect, failure)?
-      let answered = answer({...after, control: completed.control}, pending, completed.response)?
+      let answered = answer({...after, control: completed.control}, pending, completed.response, completed.ends)?
       Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
     }
   }
 }
 
-proc answer(monitor: Monitor, pending: server.Pending, response: http.Response) -> Result[Monitor] {
+proc answer(monitor: Monitor, pending: server.Pending, response: http.Response, terminal = false) -> Result[Monitor] {
   let severity = if response.status >= 400 { log.Failure } else { log.Notice }
   log.record(monitor.log, severity, f"{pending.request.method} {pending.request.path}: {response.status}")
   guard let api = monitor.server else { return Ok(monitor) }
-  Ok({...monitor, server: server.answer(api, pending.fd, response)?})
+  Ok({...monitor, server: server.answer(api, pending.fd, response, terminal)?})
 }
 
 ## Stops every processor with no exit left to handle.
@@ -135,6 +135,7 @@ export proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, 
       Ok({...monitor, board: control.create(machine, files)?})
     }
     routes.Load(files) => {
+      if files.backend != routes.File { return Err(errors.VmmError.Unsupported("snapshot memory backend")) }
       let machine = control.load(files)?
       Ok({...monitor, board: machine, control: {...monitor.control, machine: machine.machine}})
     }
@@ -142,7 +143,7 @@ export proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, 
       guard let machine = monitor.board else { return Err(errors.VmmError.State("the machine has not started")) }
       Ok({...monitor, board: board.replace_drive(machine, change.id, change.path)?})
     }
-    routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level)?})
+    routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level, change.show_level, change.show_origin)?})
   }
 }
 

@@ -33,8 +33,9 @@ export proc ready(_server: Server, _fd: Int) -> Result[Polled, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }
 
-## Sends an answer. A client that left is closed and does no harm.
-export proc answer(_server: Server, _fd: Int, _response: http.Response) -> Result[Server, Error] {
+## Sends an answer. A terminal answer drains pending output for a bounded time
+## before the caller exits. A client that left is closed and does no harm.
+export proc answer(_server: Server, _fd: Int, _response: http.Response, _terminal = false) -> Result[Server, Error] {
   Err(errors.VmmError.Unsupported("the HTTP API"))
 }
 

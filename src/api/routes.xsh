@@ -13,14 +13,17 @@ export type Control = {id: Str, phase: Phase, machine: machine.Machine}
 ## PUT /snapshot/create.
 export type SnapshotFiles = {state: Path, memory: Path, differential: Bool}
 
-## PUT /snapshot/load. memory is a file; another kind of backend is Unsupported.
-export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pages: Bool}
+## Unsupported backends must fail as loads before any path is opened.
+export enum MemoryBackend { File, Uffd, SharedMemfd }
+
+## PUT /snapshot/load.
+export type LoadFiles = {state: Path, memory: Path, resume: Bool, track_dirty_pages: Bool, backend: MemoryBackend = File}
 
 ## A drive whose host file a running guest continues on.
 export type DriveChange = {id: Str, path: Path}
 
 ## PUT /logger. Null leaves that part as it is.
-export type LogChange = {path: Path?, level: Str?}
+export type LogChange = {path: Path?, level: Str?, show_level: Bool? = null, show_origin: Bool? = null}
 
 ## Work only the event loop can do.
 export enum Effect {
