@@ -58,6 +58,12 @@ The [block codec](../src/snapshot/store/block.xsh) uses exactly 44 bytes after t
 
 Version 1 freezes the block feature mask at 0x20001440 plus VERSION_1, read-only and writeback as applicable. The machine supplies drive policy. A restored device must reconstruct capacity and identity from the staged image and drive ID. A ready block queue must fit guest RAM and have no unfinished synchronous request. Disabled queues can contain partially programmed addresses. Preserve their bits and validate before activation. The transport sets event indexing on activation, so a negotiated feature can precede the queue flag. A pending queue must already be ready and agree with the negotiated flag. In a block-only machine the pending positions must form a permutation starting at zero. Check global order again when supporting other devices.
 
+### MMIO block window
+
+The [window codec](../src/snapshot/store/window.xsh) is a separate 19-byte host proof. Its first three bytes hold version 1, device status and interrupt bits. Four little-endian u32 fields follow in order, holding the offered page, accepted page, selected queue and generation. The decoded block suffix supplies the queue and accepted feature mask. The caller supplies the device type and offered features. The container has no transport section yet. Appending the window to a block suffix would violate its exact length.
+
+Before FEATURES_OK, the queue must still have its reset values. Before DRIVER_OK, the cursors must be zero and there can be no pending work. Activation applies the accepted EVENT_IDX bit. FAILED can preserve earlier states, while NEEDS_RESET requires that activation was attempted. The host test checks register reads and valid transitions through activation, failure and reset.
+
 ### Checking the format
 
 `inspect` takes exactly 112 bytes, the descriptor's extent and three byte limits. Call it before allocating the state buffer. The returned sizes are unverified until the digests match. `verify` is an in-memory check for bounded fixtures. It requires the entire image to be available already. It checks the nested state checksum and processor layout, RAM length and binding, each ordered block image, queue suffixes and pending positions. It refuses network and vsock configurations. Transport state, processor compatibility, authorization and durable publication require separate evidence.
@@ -75,6 +81,7 @@ Run the controls from the readiness checkout on Threadripper. The first module d
   mkdir -p .work/tmp
   export TMPDIR="$PWD/.work/tmp" XSH_MODULE_PATH="$subject/src:$PWD/src"
   agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/block-state.xsh
+  agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/window-state.xsh
   agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/manifest.xsh
 )
 ```
