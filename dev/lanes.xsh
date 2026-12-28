@@ -30,6 +30,9 @@ type Overview = {base: Str, controller: Str, claims: Map[Lease], delta: Delta, r
 const MAIN = "refs/heads/main"
 const STATE = "refs/hillclimb/state"
 const LANDED = "refs/xvmm/main"
+# What an epoch replaces, kept until the new one stands.
+const PENDING = "refs/xvmm/pending"
+const SAVED = ["base", "evaluator", "state", "report"]
 # A busy host can make a case too slow.
 const ATTEMPTS = 2
 # The unit whose cases prove the first landing.
@@ -60,7 +63,17 @@ pure reason(text: Str) -> Str {
   lines[..end].join("\n").replace("err: validation: ", with: "")
 }
 
-proc overview() -> Result[Overview] { Ok(json.decode(control(["status"])?)?.require(Overview)?) }
+proc overview() -> Result[Overview] {
+  fail "an epoch was interrupted; run epoch again" if pending()? != null
+  Ok(json.decode(control(["status"])?)?.require(Overview)?)
+}
+
+# The main that an unfinished epoch started from.
+proc pending() -> Result[Str?] {
+  let name = f"{PENDING}/base"
+  let found = run.capture --text git -C $store rev-parse --verify --quiet $name
+  Ok(if found.status.ok { found.stdout.trim() } else { null })
+}
 
 proc graded(base: Str) -> Result[List[Case]] {
   let text = run.text git -C $store cat-file blob f"refs/hillclimb/reports/{base}"
@@ -75,6 +88,8 @@ proc natives(base: Str) -> Result[List[Str]] { Ok([f"{row.profile}:{row.id}" for
 proc adopt(commit: Str) {
   if ! trust.exists()? { run git init --quiet --initial-branch main $trust }
   run git -C $trust fetch --quiet --no-tags $root $commit
+  # An evaluator that did not change keeps its approval.
+  if let Ok(current) = revision(trust, f"{MAIN}^{{tree}}") { return Ok(()) if current == revision(trust, f"{commit}:conformance")? }
   let date = (run.text git -C $root show --no-patch --format=%cI $commit).trim()
   let who = {name: "xvmm", email: "xvmm"}
   let adopted = env ({
@@ -259,6 +274,7 @@ proc offered() -> Result[Str] {
 
 # Replaces main and the evaluator. Every case that counted must still count.
 proc renew() {
+  if pending()? != null { restore() }
   let head = offered()?
   let base = revision(store, MAIN)?
   let evaluator = revision(trust, "HEAD")?
@@ -266,21 +282,41 @@ proc renew() {
   require_approval(base, head)
   let before = natives(base)?
   let place = f"refs/xvmm/epochs/{evaluator}-{base}"
-  let saved = {state: revision(store, STATE)?, report: revision(store, f"refs/hillclimb/reports/{base}")?}
+  let state = revision(store, STATE)?
+  let report = revision(store, f"refs/hillclimb/reports/{base}")?
+  let _ = stored_evaluator()?
   transact([
-    f"update {place}/state {saved.state}", f"update {place}/report {saved.report}", f"delete {STATE}", f"delete refs/hillclimb/reports/{base}",
-    f"update {MAIN} {head} {base}",
+    f"update {place}/state {state}", f"update {place}/report {report}",
+    f"create {PENDING}/base {base}", f"create {PENDING}/evaluator {evaluator}", f"create {PENDING}/state {state}", f"create {PENDING}/report {report}",
+    f"delete {STATE}", f"delete refs/hillclimb/reports/{base}", f"update {MAIN} {head} {base}",
   ])
+  let lost = regrade(head, before)
+  if let Ok([]) = lost {
+    transact([f"delete {PENDING}/{name}" for name in SAVED])
+    return show()
+  }
+  restore()
+  fail f"the new epoch loses {lost?.join(" ")}"
+}
+
+# Which of the cases no longer count at head.
+proc regrade(head: Str, before: List[Str]) -> Result[List[Str]] {
   adopt(head)
-  let opened = control(["init"])
-  let lost = if opened is Ok(_) { let passed = natives(head)?; [id for id in before if id not in passed] } else { [] }
-  if opened is Ok(_) and lost.is_empty() { return show() }
-  let undo = if opened is Ok(_) { [f"delete {STATE}", f"delete refs/hillclimb/reports/{head}"] } else { [] }
-  transact([@undo, f"update {MAIN} {base} {head}"])
-  transact([f"create {STATE} {saved.state}", f"create refs/hillclimb/reports/{base} {saved.report}"])
-  run git -C $trust update-ref $MAIN $evaluator
-  let _ = opened?
-  fail f"the new epoch loses {lost.join(" ")}"
+  let _ = control(["init"])?
+  let passed = natives(head)?
+  Ok([id for id in before if id not in passed])
+}
+
+# Puts back what an unfinished epoch replaced.
+proc restore() {
+  let main = revision(store, MAIN)?
+  let base = revision(store, f"{PENDING}/base")?
+  run git -C $trust update-ref $MAIN (revision(store, f"{PENDING}/evaluator")?)
+  # Zeros say that the reference must not exist afterwards.
+  transact([
+    f"update refs/hillclimb/reports/{main} {"0".repeat(40)?}", f"update {MAIN} {base}", f"update {STATE} {revision(store, f"{PENDING}/state")?}",
+    f"update refs/hillclimb/reports/{base} {revision(store, f"{PENDING}/report")?}", @[f"delete {PENDING}/{name}" for name in SAVED],
+  ])
 }
 
 proc transact(changes: List[Str]) {
