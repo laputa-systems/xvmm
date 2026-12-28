@@ -162,18 +162,28 @@ proc flush(kit: guest.Kit) -> Result[Str] {
   Ok(f"{shown}\n{same(kit, bytes.concat([before[..1024], fresh, before[1536..]]))?}")
 }
 
-# Captured with registers that were moved, and with the registers off.
+# Captured with registers that were moved, and with the registers off. Each
+# round writes its own snapshot names: a legacy create refuses to replace an
+# existing pair before mutating it (docs/lanes.md), and the transcript never
+# names the files.
 proc moved(kit: guest.Kit) -> Result[Str] {
   let data = filled(kit)?
   let shown = collect {
     for on in [true, false] {
-      yield capture.cycle(kit, [
+      let name = if on { "on" } else { "off" }
+      let description = machine()
+      let running = capture.begin(kit, [
         @bus.open(1), bus.decode(1, false), @place(ELSEWHERE), bus.decode(1, true), @bus.start(), @bus.perform(1, disk.Request(kind: disk.READ))?, bus.decode(1, on),
         @capture.point(), probe.dump(bus.space(1), 64), probe.dump(bus.space(1, offset: bus.MSIX), 12), bus.decode(1, true), probe.read(ELSEWHERE + 20, width: 1),
         @bus.perform(2, disk.Request(kind: disk.READ, sector: 7, address: at(1)))?, probe.match_bytes(at(1), data[3584..4096]), probe.irq_wait(vector: VECTOR, count: 2),
         bus.decode(1, false), @place(ELSEWHERE + 524288), bus.decode(1, true), @bus.open(1), bus.state(1),
         @bus.perform(3, disk.Request(kind: disk.READ, sector: 8, address: at(2)))?, probe.match_bytes(at(2), data[4096..4608]), probe.read(ELSEWHERE + 20, width: 1),
-      ], machine: machine())?
+      ], machine: description)?
+      let lines = session.play(running, [guest.suspend(), guest.snapshot(state: f"state-{name}", memory: f"memory-{name}")])
+      session.close(running)
+      let taken = lines?
+      let resumed = capture.resume(kit, load: guest.restore(state: f"state-{name}", memory: f"memory-{name}"), words: if description.pci { ["--enable-pci"] } else { [] })?
+      yield [@taken, resumed].join("\n")
     }
   }
   Ok(shown.join("\n"))

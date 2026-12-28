@@ -42,6 +42,10 @@ Each family expands into individually frozen case IDs with positive and negative
 
 Firecracker records its pre-boot path before applying a configuration request that reaches its controller, so it refuses a later snapshot load even after the request failed there. XVMM records a configuration when a configuring write is accepted, even when the resulting machine description is unchanged; a rejected request has no effect and leaves a later load eligible. No frozen case distinguishes the two, and an accepted configuration write still refuses a load.
 
+### Legacy snapshot pair replacement
+
+The legacy two-file `PUT /snapshot/create` refuses to replace an existing pair, and refuses unsafe targets before mutating either name (`docs/lanes.md`). Firecracker permits replacement of existing snapshot files, so this is a deliberate departure recorded here; `L-X86:SNAP/crash` stays unearned until the native single-publication epoch freezes the replacement matrix. `L-X86:PCI/bar-snapshot` now gives each of its two capture rounds its own snapshot names, keeping its transcript and its BAR checks while the refusal holds. The refusal itself is a required positive control in `tests/host/snapshot.xsh`.
+
 ### Security and durability invariants
 
 For `L-X86:VQ/malformed`, Firecracker completed a read with an eight-byte request header. Its [original result](../conformance/reference-failure.json) remains a reference failure. XVMM requires all 16 header bytes before backend I/O. Consume the malformed chain with used length zero and leave status and data untouched. All later requests retain their original expectations, including the successful sector 7 read. The owner approved this exception after independent review.
