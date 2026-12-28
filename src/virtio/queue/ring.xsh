@@ -33,6 +33,9 @@ export type Buffer = {address: Int, length: Int, writable: Bool}
 ## the traversal limit. Complete the request with zero bytes without doing I/O.
 export type Chain = {head: Int, buffers: List[Buffer], terminated: Bool}
 
+## A finished request: its chain and the bytes the device wrote.
+export type Completed = {chain: Chain, written: Int}
+
 ## The next request, or null when the driver has published no more.
 export type Taken = {queue: Queue, chain: Chain?}
 
@@ -115,22 +118,44 @@ export proc take(queue: Queue, ram: guest.Memory) -> Result[Taken, Error] {
   Ok(Taken(queue: {...queue, next_available: (next + 1) % 65536}, chain: Chain(head:, buffers:, terminated: !walking)))
 }
 
+## Publishes a batch of finished requests together: every used entry first,
+## then one Release fence and one write of the index. A batch with more entries
+## than the queue holds, or a head, length or entry address the used ring cannot
+## hold, fails with Guest before any entry is written. The pinned runtime has no
+## 16-bit atomic store, so the two-byte index is written by a checked SharedMap
+## copy at its two-byte aligned address after the fence; see Known limits in
+## docs/roadmap.md.
+export proc finish_all(queue: Queue, ram: guest.Memory, completed: List[Completed]) -> Result[Queue, Error] {
+  return Err(fault("queue size")) unless power_of_two(queue.size)
+  if completed.len() > queue.size { return Err(fault("too many completions")) }
+  let used = wrapped(queue.next_used)
+  let index = shifted(queue.device, 2)?
+  let _ = guest.locate(ram.ranges, index, 2)?
+  var offset = 0
+  for item in completed {
+    if item.chain.head < 0 or item.chain.head >= queue.size { return Err(fault("used head outside the table")) }
+    if item.written < 0 or item.written > 4294967295 { return Err(fault("written length")) }
+    let slot = shifted(queue.device, 4 + 8 * ((used + offset) % queue.size))?
+    let _ = guest.locate(ram.ranges, slot, 8)?
+    offset += 1
+  }
+  offset = 0
+  for item in completed {
+    let slot = shifted(queue.device, 4 + 8 * ((used + offset) % queue.size))?
+    guest.write(ram, slot, bytes.concat([bytes.pack_le(item.chain.head, 4)?, bytes.pack_le(item.written, 4)?]))?
+    offset += 1
+  }
+  if offset > 0 {
+    ram.map.fence(.Release)?
+    guest.write(ram, index, bytes.pack_le((used + offset) % 65536, 2)?)?
+  }
+  Ok({...queue, next_used: (used + offset) % 65536})
+}
+
 ## Publishes a finished request: the entry first, then the index. written is the
 ## number of bytes the device wrote.
 export proc finish(queue: Queue, ram: guest.Memory, chain: Chain, written: Int) -> Result[Queue, Error] {
-  return Err(fault("queue size")) unless power_of_two(queue.size)
-  if chain.head < 0 or chain.head >= queue.size { return Err(fault("used head outside the table")) }
-  if written < 0 or written > 4294967295 { return Err(fault("written length")) }
-  let used = wrapped(queue.next_used)
-  let slot = shifted(queue.device, 4 + 8 * (used % queue.size))?
-  let index = shifted(queue.device, 2)?
-  let _ = guest.locate(ram.ranges, slot, 8)?
-  let _ = guest.locate(ram.ranges, index, 2)?
-  let entry = bytes.concat([bytes.pack_le(chain.head, 4)?, bytes.pack_le(written, 4)?])
-  guest.write(ram, slot, entry)?
-  ram.map.fence(.Release)?
-  guest.write(ram, index, bytes.pack_le((used + 1) % 65536, 2)?)?
-  Ok({...queue, next_used: (used + 1) % 65536})
+  finish_all(queue, ram, [Completed(chain:, written:)])
 }
 
 ## A queue after a batch, and whether the driver wants an interrupt for it.
