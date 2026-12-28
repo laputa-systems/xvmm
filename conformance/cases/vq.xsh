@@ -3,6 +3,7 @@
 use disk
 use guest
 use probe
+use unit
 use virtio
 
 const EVENT_INDEX = 536870912
@@ -170,6 +171,12 @@ proc concurrency(kit: guest.Kit) -> Result[Str] {
 ## Plays a case.
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   return concurrency(kit) when name == "concurrency"
+  if name == "malformed" {
+    let dir = kit.dir / "short-io"
+    dir.mkdir()
+    let result = unit.evaluate({...kit, dir}, "block", words: ["short-io"])?
+    fail "missing short-header refusal" unless result == "short headers refused\n"
+  }
   let data = guest.nonce(length: 32768)?
   let operations = match name {
     "split" => split(data)?

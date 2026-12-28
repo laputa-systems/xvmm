@@ -141,10 +141,35 @@ proc capacity() {
   }
 }
 
-proc short_headers() {
+# Linux x86-64 only. Kill this disposable process on pread64, pwrite64,
+# fsync or fdatasync, including calls whose results the backend discards.
+proc forbid_backend_io() {
+  let host = system.uname()?
+  assert host.sysname == "Linux" and host.machine == "x86_64"
+  let load_number = b"\x20\x00\x00\x00\x00\x00\x00\x00"
+  let kill = b"\x06\x00\x00\x00\x00\x00\x00\x80"
+  let allow = b"\x06\x00\x00\x00\x00\x00\xff\x7f"
+  let checks = collect {
+    for number in [17, 18, 74, 75] {
+      yield b"\x15\x00\x00\x01"
+      yield bytes.pack_le(number, 4)?
+      yield kill
+    }
+  }
+  linux.set_no_new_privs()
+  linux.set_seccomp_filter(bytes.concat([load_number, @checks, allow]))
+}
+
+proc short_headers(guard_io = false) {
   let data = content("short", 1)?
   let sentinel = driver.pattern(9, SECTOR)?
   var rig = rigged(drive(name: "short", writeback: true))?
+  if guard_io {
+    rig = notified(put(rig, Request(kind: READ, sector: 7))?)?
+    assert outcome(rig, 0)? == "513/0"
+    assert memory(rig, BUFFERS, data[3584..4096])?
+    forbid_backend_io()
+  }
   guest.write(rig.ram, BUFFERS, sentinel)
   for kind in [READ, WRITE, FLUSH] {
     rig = notified(put(rig, Request(kind: kind), header_length: 8)?)?
@@ -152,9 +177,11 @@ proc short_headers() {
     assert memory(rig, BUFFERS, sentinel)?
     assert p"short".read_bytes()? == data
   }
-  rig = notified(put(rig, Request(kind: READ, sector: 7))?)?
-  assert outcome(rig, rig.count - 1)? == "513/0"
-  assert memory(rig, BUFFERS, data[3584..4096])?
+  if !guard_io {
+    rig = notified(put(rig, Request(kind: READ, sector: 7))?)?
+    assert outcome(rig, rig.count - 1)? == "513/0"
+    assert memory(rig, BUFFERS, data[3584..4096])?
+  }
   block.close(rig.device)
 }
 
@@ -189,6 +216,10 @@ proc isolation() {
 proc descriptors() -> Result[Int] { Ok((fs.children(p"/dev/fd")? |> collect).len()) }
 
 match args[0] {
+  "short-io" => {
+    short_headers(guard_io: true)
+    print "short headers refused"
+  }
   "read" => reads()?
   "write" => writes()?
   "flush" => flush()?

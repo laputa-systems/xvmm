@@ -1,7 +1,9 @@
 use plan
 
-type Case = {source: Str, transcript: List[Str]}
-type Reference = {id: Str, classification: Str, firecracker: Str, transcript: List[Str]}
+enum Source: Str { Firecracker = "firecracker", Contract = "contract" }
+enum Classification: Str { ReferenceFailure = "reference_failure" }
+type Case = {source: Source, transcript: List[Str]}
+type Reference = {id: Str, classification: Classification, firecracker: Str, transcript: List[Str]}
 type Frozen = {cases: Map[Case]}
 type Baseline = {plan: Str, inventory: Str, pytest_x86_64: Str, pytest_fixtures: Str}
 
@@ -72,13 +74,13 @@ proc validate_collection(collection: Path, seen: Map[Bool]) {
 validate_collection(collection, seen)
 let frozen = json.read(p"conformance/expected.json")?.require(Frozen)?.cases
 let reference = json.read(p"conformance/reference-failure.json")?.require_exact(Reference)?
-assert reference.id == "L-X86:VQ/malformed" and reference.classification == "reference_failure"
+assert reference.id == "L-X86:VQ/malformed" and reference.classification == ReferenceFailure
 assert reference.firecracker == "2877ca690fcb45557ec9322bd5cca36a5883d941"
 assert reference.transcript[2..4] == ["1d=0000000001020000", "1e=00"]
 let refusal = [@reference.transcript[..2], "1d=0000000000000000", "1e=ee", @reference.transcript[4..]]
 let written = json.read(p"conformance/contract.json")?.require(Map[List[Str]])?
 assert written[reference.id] == refusal
-assert frozen[reference.id].source == "contract" and frozen[reference.id].transcript == refusal
+assert frozen[reference.id].source == Contract and frozen[reference.id].transcript == refusal
 assert "L-X86:API/refuse-uffd" in graph.units["snapshot"].cases
 assert frozen["L-X86:CONSUMER/linux-restore"].transcript != frozen["L-X86:CONSUMER/linux-isolation"].transcript
 for profile in ["L-X86", "L-ARM", "M-ARM", "U"] {
