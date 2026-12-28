@@ -203,6 +203,15 @@ proc malformed(ram: guest.Memory) {
   print f"overfull {shown(ring.take(good, ram))}"
   driver.offer(ram, 65534, [0])
   print f"index went back {shown(ring.take(good, ram))}"
+  # An address has 64 bits.
+  driver.descriptor(ram, 1, -16, 8)
+  driver.descriptor(ram, 2, -16, 8, flags: driver.DEVICE_WRITES)
+  driver.offer(ram, 0, [1, 2])
+  let source = ring.take(good, ram)?
+  let target = ring.take(source.queue, ram)?
+  guard let from = source.chain else { fail "no request" }
+  guard let to = target.chain else { fail "no request" }
+  print f"highest address {told.bytes_as(ring.read(from, ram, 0, 8), b"")} {told.done(ring.write(to, ram, 0, b"a"))}"
 }
 
 # Two queues in one memory, served in turns, while the driver changes what a

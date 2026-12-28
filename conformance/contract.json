@@ -877,7 +877,8 @@
   "used outside: guest fault",
   "full 0 [0+1]",
   "overfull guest fault",
-  "index went back guest fault"
+  "index went back guest fault",
+  "highest address guest fault guest fault"
  ],
  "U:VQ/notify": [
   "flags: idle false batch true again false silenced false",

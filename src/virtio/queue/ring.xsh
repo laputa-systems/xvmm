@@ -23,7 +23,8 @@ export type Queue = {
   settled: Int = 0,
 }
 
-## One descriptor. writable means the device writes the buffer.
+## One descriptor. writable means the device writes the buffer. An address of
+## 2^63 or more is negative.
 export type Buffer = {address: Int, length: Int, writable: Bool}
 
 ## A request: the index of its first descriptor and its buffers in order.
@@ -41,8 +42,9 @@ export pure validate(_queue: Queue, _ram: List[guest.Range]) -> Result[Unit, Err
 ## Takes the next available request. A chain that never ends stops after size
 ## buffers. An index outside the table, or more requests than the queue holds,
 ## fails with Guest and the request stays available. With event indexes, an empty
-## queue asks the driver to notify the next request. Buffers are not checked
-## against RAM here.
+## queue asks the driver to notify the next request and then looks again, because
+## the driver may have published one before it could see that. Buffers are not
+## checked against RAM here.
 export proc take(_queue: Queue, _ram: guest.Memory) -> Result[Taken, Error] {
   Err(errors.VmmError.Unsupported("virtqueues"))
 }
