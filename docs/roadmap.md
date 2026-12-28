@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-Active XV0 on main, handed over on 2026-12-27 at `f24ab93`, pushed. The owner's goal for this stretch: a repository that gives confidence that a swarm of inexpensive agents can hillclimb it to success. The machinery works; the dry run that is to prove it is half done. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
+XV0 paused for a Mac restart on 2026-12-27. Main was clean at `1950261` before this handoff. The inexpensive-agent dry run is half done. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
 
 **Product.** XSH code in `src` creates the VM, owns guest memory, enters the processors and handles every exit. No C runs on the host side. It boots the probe guest over PVH and the Linux protocol, Linux 6.1 and Asterinas on one processor. The other parts have typed interfaces and refuse with `Unsupported`; the campaign's lanes fill them. The runtime is a build of XSH branch [feat/xvmm-kvm](https://github.com/laputa-systems/xsh/tree/feat/xvmm-kvm) at `3143553a3`, pinned in [runtime.json](../conformance/runtime.json) for the campaign only; the pinned release lacks its operations. That build is not linked with crabc, so `ABI/crabc-runtime` stays blocked.
 
@@ -19,9 +19,11 @@ export TMPDIR="$PWD/.work/tmp" XVMM_KVM_HOST=threadripper XVMM_STATE="$PWD/.work
 .work/tmp/swarm/bootstrap/buildlib-tasks .work/tmp/swarm/dev/lanes.xsh status
 ```
 
-If `.work` is gone, repeat it from `init`; only the evidence for the later units is missing.
+If scratch is gone, restore into an empty `.work/tmp` at the same checkout path with `tar -xf ~/.local/state/xvmm/xv0-5e64ba7.tar -C .work/tmp` before running status. The private Mac archive includes the scratch signing key. Remove it with the scratch after the dry run. If both are gone, repeat from `init`.
 
-**In flight.** Lane `api` of the scratch campaign, at `3d5f482`, matched all cases of its unit but two, `API/get-machine` and `API/refuse-uffd`, which became stricter. Bridge worker `usrw_30c429b0-3b55-43c8-90cf-a784365c5c2c` in `.work/tmp/swarm/.work/wt/api` was still running at the handover; take it over with `worker_handoff`, then `subagent-bridge watch`. It was told to fix, in `src/api`:
+**Parked API lane.** Worker `usrw_30c429b0-3b55-43c8-90cf-a784365c5c2c` was cancelled for restart. Its partial edits are committed locally in `.work/tmp/swarm/.work/wt/api` on `lane/api` at `5e64ba7`. The store still points to `3d5f482`. No approval or landing. On Threadripper, `bootstrap/buildlib-tasks conformance/case.xsh api api api` matched 147/150. `L-X86:API/get-machine` matched. For `L-X86:API/refuse-uffd`, snapshot creation returned 400 instead of 204 before load, and the process stayed running instead of exiting 1. Trace creation first, including dependencies on the later snapshot unit. Keep the expected result.
+
+Use a fresh worker with the existing claim. Run the typed-values gate from `3d5f482` (check the string selector in `config.ignored`). The checkpoint adds pending error state to the scratch exported Connection type. Check all original findings below, especially descriptor exhaustion and partial writes.
 
 - Refuse memory backends other than `File` as Unsupported. Keep and report `smt`. Accept excluded fields that are null or hold the reference's default, from one table for requests and configuration files.
 - Keep the place of a drive that replaces another; only a root drive moves to the front. Check drive and interface IDs and the length of the boot arguments in `config.xsh`, for files as for requests.
@@ -31,17 +33,19 @@ If `.work` is gone, repeat it from `init`; only the evidence for the later units
 **Next, in order.**
 
 1. Finish `api`: check the diff against that list, have a scout review it, approve and land it in the scratch campaign.
-2. Bring `9a840e0` and `f24ab93` into the scratch clone and adopt them: merge main and the store's main, `approve epoch`, `epoch`, `approve evaluator`. A lane that conflicts must be rebased by hand, and a bridge worker cannot be resumed after a rebase; start a new one with the claim and the review.
+2. Bring current main (including `9a840e0` and `f24ab93`) into the scratch clone. Merge main and the store's main, then run `approve epoch`, `epoch`, `approve evaluator`. Rebase conflicting lanes by hand and start fresh workers with the claim and review.
 3. Open `confinement`, `block`, `net` and `vsock` side by side, then `pci`, `snapshot` and `integration`. This tests what no implementation has exercised yet: the transcripts written by hand for SEC, U and SNAP, above all `SNAP/crash`, and CONSUMER with XVMM. Fix a wrong case, contract or guide in main, not in the scratch clone.
 4. Have a fresh agent review main since `af0b7d0`; the changes up to there were reviewed and their findings closed. Run `standards select --base af0b7d0` and apply its gate, then `dev/tasks.xsh run preflight` in a clone with its own `XVMM_STATE`; the new flow has not been run end to end.
 5. Remove the scratch: `.work/wt/ref` with branch `scratch/ref`, the swarm directories and their lanes, and on Threadripper `.work/tmp` of the XVMM checkout and `~/.cache/xvmm/files-{2ae44a4ddaf4de6b,74303d165de0654a,8379b3fe26e6a55e}`. The scratch campaign needs the current files directory until then.
-6. Report to the owner with the decisions below, and stop. XV1 is not preauthorized.
+6. Report the XV0 evidence and apply the conditional opening below. Stop if a required check is missing or fails.
 
 **Known limits.** `BOOT-X86/shutdown` ends with 0 instead of 1 about once in fifty runs of Firecracker; freeze again when only that differs. Laputa's harness gives a monitor about half a second for its API socket although it reports five, so a late monitor gets three tries. The jail grants /dev/shm, because guest memory starts as an unlinked file there. The signing key is readable by the account that runs the agents, so it separates roles but does not stop a hostile one. An XSH compiler defect with a spliced inline `collect` still needs a report; its reproduction is `.work/tmp/t_f.xsh`.
 
-**Owner decisions.** Open the campaign, with or without the checkpoint below. Merge and release the XSH branch. What decides the six Asterinas consumer IDs. Whether two CONSUMER IDs may share a test. Whether a `U` ID counts from Threadripper alone until the milestone gate, which requires all three hosts.
+**Owner decisions for resumption.** Open real XV1 only after the dry run, independent review, standards gate and XV0 preflight pass, including the first ratchet. Start with L-X86 and U, one unit at a time in dependency order. Freeze every applicable ID for that unit before opening it. Start from main and keep scratch implementations separate. Threadripper alone may earn provisional U progress. Milestone qualification still requires U on all three hosts. Keep both ARM profiles and all 640 IDs required. Performance stays closed.
 
-**Proposed checkpoint, not approved.** Open XV1 for `L-X86` and `U` once the first ratchet passes, one unit at a time: a unit opens when all of its x86 and host-independent IDs are frozen, without waiting for the other units. `L-ARM` and `M-ARM` keep every ID in the correctness total and stay blocked. No milestone closes and no performance work starts while they are open.
+- Keep XSH at the campaign pin. Defer merge and release to a separate XSH change after independent runtime review and qualification.
+- Require pinned Laputa harness coverage for each Asterinas consumer ID. Keep all six blocked until that coverage exists and can be frozen in a reviewed epoch.
+- One Laputa test may support multiple IDs only with distinct observable evidence for each. Check restore and isolation separately before crediting both. If the harness cannot distinguish them, block the unsupported claim and fix the mapping in a reviewed epoch.
 
 ## Charter
 
