@@ -24,6 +24,26 @@ let base = layout.PCI_CONFIG + 32768
 let fresh = space.fresh([kind])?
 var pci = space.write(fresh, base + 4, bytes.pack_le(2, 2)?)?.space
 let configurations = [devices.configuration(model)]
+let original = bytes.unpack_le(space.read(fresh, configurations, base + 16, 4)?.value, 4)?.bit_and(4294967280)
+let shifted = space.write(fresh, base + 18, b"\x00\xe0")?.space
+let enabled = space.write(shifted, base + 4, b"\x02")?.space
+let moved = 3758096384
+assert space.read(enabled, configurations, moved + 16384, 4)?.value == b"\x02\x03\x04\x05"
+assert space.read(enabled, configurations, original + 16384, 4)?.value == bytes.zero(4)?
+let disabled = space.write_port(select_register(enabled, 4)?, 3324, b"\x00")?.space
+assert space.read(disabled, configurations, moved + 16384, 4)?.value == bytes.zero(4)?
+let relocated = space.write_port(select_register(disabled, 16)?, 3326, b"\x00\xd0")?.space
+let active = space.write_port(select_register(relocated, 4)?, 3324, b"\x02")?.space
+assert space.read(active, configurations, 3489660928 + 16384, 4)?.value == b"\x02\x03\x04\x05"
+assert space.read(active, configurations, moved + 16384, 4)?.value == bytes.zero(4)?
+let selected = select_register(active, 0)?
+assert space.read_port(selected, configurations, 3321, 2)?.value == b"\x08\x00"
+assert space.read_port(selected, configurations, 3327, 2)?.value == b"\xff\xff"
+let cleared = space.write_port(selected, 3323, b"\x00")?.space
+assert space.read_port(cleared, configurations, 3324, 4)?.value == b"\xff\xff\xff\xff"
+let restored = space.write_port(cleared, 3323, b"\x80")?.space
+assert space.read_port(restored, configurations, 3324, 2)?.value == bytes.pack_le(6900, 2)?
+print "partial configuration accesses and BAR transitions passed"
 let capability = base + 132
 assert space.read(pci, configurations, capability + 3, 1)?.value == b"\x05"
 pci = space.write(pci, capability + 8, bytes.pack_le(16385, 4)?)?.space
