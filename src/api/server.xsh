@@ -8,8 +8,8 @@ use contracts.errors
 ## A client.
 export type Connection = {fd: Int, parser: http.Parser}
 
-## The open socket.
-export type Server = {path: Path, listener: Int, connections: List[Connection] = []}
+## The open socket. limit is the largest request body.
+export type Server = {path: Path, listener: Int, limit: Int, connections: List[Connection] = []}
 
 ## A request and the descriptor that waits for its answer.
 export type Pending = {fd: Int, request: http.Request}
@@ -18,8 +18,8 @@ export type Pending = {fd: Int, request: http.Request}
 export type Polled = {server: Server, requests: List[Pending]}
 
 ## Listens on a new socket file only its owner can open.
-export proc open(path: Path) -> Result[Server, Error] {
-  Ok(Server(path:, listener: unix.listen_stream(path)?))
+export proc open(path: Path, limit: Int) -> Result[Server, Error] {
+  Ok(Server(path:, limit:, listener: unix.listen_stream(path)?))
 }
 
 ## The descriptors to wait for.

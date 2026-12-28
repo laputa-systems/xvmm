@@ -17,21 +17,23 @@ export pure rank(name: Str) -> Result[Int, Error] {
   Err(errors.VmmError.Invalid(f"log level {name}"))
 }
 
-## Continues with another file or level; null leaves that part as it is.
+## Continues with another file or level; null leaves that part as it is. What the
+## file held is gone.
 export proc change(log: Log, path: Path?, level: Str?) -> Result[Log, Error] {
   let chosen = if let name = level { rank(name)? } else { log.level }
   guard let target = path else { return Ok({...log, level: chosen}) }
-  if ! target.exists()? { target.write("") }
+  if ! target.exists()? or target.metadata()?.kind == "file" { target.write("") }
   let file = unix.open_fd(target, write: true, flags: ["append"])?
   close(log)
   Ok({...log, file, level: chosen})
 }
 
-## Writes a message if the level admits it.
-export proc record(log: Log, severity: Severity, message: Str) -> Result[Unit, Error] {
+## Writes a message if the level admits it. A file that takes no more loses the
+## message and does not stop the machine.
+export proc record(log: Log, severity: Severity, message: Str) {
   let needed = match severity { Failure => 1, Notice => 3 }
   if let file = log.file {
-    if log.level >= needed { unix.write_all_fd(file, bytes.from_text(f"[{log.id}] {message.replace("\n", with: " ")}\n")) }
+    if log.level >= needed { let _ = unix.write_all_fd(file, bytes.from_text(f"[{log.id}] {message.replace("\n", with: " ")}\n")) }
   }
 }
 

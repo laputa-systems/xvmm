@@ -4,21 +4,31 @@ use api.arguments
 use api.config
 use api.routes
 use api.server
+use contracts.errors
 use contracts.machine
 use lifecycle.events
 use lifecycle.log
 use security.confine
 
+const FAILED = 1
+const BAD_ID = 134
 const BAD_CONFIGURATION = 152
 const BAD_ARGUMENTS = 153
 
-proc start(options: arguments.Options) -> Result[events.Monitor] {
+# What the arguments name on the host.
+type Opened = {journal: log.Log, text: Str?, api: server.Server?}
+
+proc acquire(options: arguments.Options) -> Result[Opened] {
   let journal = log.change(log.Log(id: options.id), options.log, options.level)?
-  let described = if let path = options.configuration { config.decode(path.read_text()?)? } else { machine.Machine() }
-  let api = if let path = options.socket { server.open(path)? } else { null }
+  let text = if let path = options.configuration { path.read_text()? } else { null }
+  Ok(Opened(journal:, text:, api: if let path = options.socket { server.open(path, options.payload)? } else { null }))
+}
+
+proc start(options: arguments.Options, opened: Opened) -> Result[events.Monitor] {
+  let described = if let text = opened.text { config.decode(text)? } else { machine.Machine() }
   let monitor = events.Monitor(
     control: routes.Control(id: options.id, phase: routes.Configuring, machine: {...described, pci: options.pci}),
-    server: api, board: null, log: journal, console: true,
+    server: opened.api, board: null, log: opened.journal, console: true,
   )
   if options.configuration == null { return Ok(monitor) }
   let built = events.perform(monitor, routes.Start)?
@@ -45,10 +55,22 @@ if let message = options.message {
   print (message)
   exit 0
 }
-let monitor = match start(options) {
+if ! rx"^[A-Za-z0-9-]{1,64}$".matches(options.id) {
+  eprint "xvmm: an ID has 1 to 64 letters, digits and hyphens"
+  exit BAD_ID
+}
+let opened = match acquire(options) {
+  Ok(opened) => opened
+  Err(problem) => {
+    eprint f"xvmm: {problem.message}"
+    exit if problem is errors.VmmError.Invalid { BAD_CONFIGURATION } else { FAILED }
+  }
+}
+let monitor = match start(options, opened) {
   Ok(monitor) => monitor
   Err(problem) => {
     eprint f"xvmm: {problem.message}"
+    if let api = opened.api { server.close(api) }
     exit BAD_CONFIGURATION
   }
 }
@@ -57,6 +79,6 @@ match events.serve_events(monitor) {
   Ok(status) => { exit status }
   Err(problem) => {
     eprint f"xvmm: {problem.message}"
-    exit 1
+    exit FAILED
   }
 }

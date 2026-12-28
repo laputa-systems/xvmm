@@ -1,5 +1,6 @@
 ##! The command line: the subset of Firecracker's options this monitor supports.
 
+use api.http
 use contracts.errors
 
 ## The default API socket.
@@ -7,7 +8,8 @@ export const SOCKET = p"/run/firecracker.socket"
 
 const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level"]
 
-## What the operator asked for. message is text to print instead of starting.
+## What the operator asked for. payload is the largest request body, which
+## --http-api-max-payload-size sets. message is text to print instead of starting.
 export type Options = {
   socket: Path? = SOCKET,
   id: Str = "anonymous-instance",
@@ -15,10 +17,12 @@ export type Options = {
   pci: Bool = false,
   log: Path? = null,
   level: Str = "Info",
+  payload: Int = http.MAX_BODY,
   message: Str? = null,
 }
 
-## Reads the arguments after the program name.
+## Reads the arguments after the program name. It only reads words: the caller
+## opens what they name and checks the ID.
 export pure parse(words: List[Str]) -> Result[Options, Error] {
   var options = Options()
   var at = 0
