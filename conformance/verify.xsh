@@ -12,6 +12,10 @@ let home = process.script_path()?.resolve()?.parent()
 
 proc grade() -> Result[Status] {
   fail f"{tree} is not at {head}" unless (run.text git -C $tree rev-parse HEAD).trim() == head
+  # An archive leaves out or rewrites what a .gitattributes says, so nothing but sources may be there.
+  for entry in (run.text git -C $tree ls-tree -r -z HEAD src).split("\0") {
+    fail f"{entry} is not XSH source" unless entry == "" or (entry.starts_with("100644 blob ") and entry.ends_with(".xsh"))
+  }
   tempdir temp {
     let archive = temp / "source.tar"
     run git -C $tree archive --output $archive HEAD src

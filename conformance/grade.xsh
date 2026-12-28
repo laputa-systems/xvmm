@@ -58,6 +58,7 @@ proc round(wanted: List[Str], jobs: Int, seconds: Int) -> Result[List[player.Pla
 }
 
 var results: Map[player.Played] = {}
+var retried: List[Str] = []
 let first = round(playable, 12, FIRST_ROUND)?
 for index in range(playable.len()) { results[playable[index]] = first[index] }
 # A case that failed for lack of time on a busy host gets another chance, and
@@ -68,7 +69,10 @@ let promising = [index for index in range(again.len()) if matches(again[index], 
 let third = round([again[index] for index in promising], 4, SECOND_ROUND)?
 for position in range(promising.len()) {
   let id = again[promising[position]]
-  if matches(id, third[position]) { results[id] = third[position] }
+  if matches(id, third[position]) {
+    results[id] = third[position]
+    retried += [id]
+  }
 }
 
 proc row(id: Str) -> Result[Row] {
@@ -81,7 +85,7 @@ proc row(id: Str) -> Result[Row] {
   let reference = evidence.digest(expected.transcript.join("\n"))
   let played = results[id]
   if matches(id, played) {
-    return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: RECORDED, artifact: reference, outcome: "native", reason: "", applicable: true))
+    return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: RECORDED, artifact: reference, outcome: "native", reason: if id in retried { "failed once" } else { "" }, applicable: true))
   }
   if played.failure != "" {
     let outcome = if "Unsupported" in played.failure { "unsupported" } else { "incorrect" }
