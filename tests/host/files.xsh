@@ -1,5 +1,6 @@
 use host.files
 use lifecycle.log
+use contracts.errors
 
 tempdir dir {
   let name = dir / "log"
@@ -8,11 +9,12 @@ tempdir dir {
   name.write("earlier")
   run ln -s $name $alias
   run mkfifo $pipe
-  let initial = log.Log(id: "test")
+  let initial = log.Log(id: "test", level: log.Off)
   assert log.change(initial, alias, "Info") is Err(_)
   assert name.read_text()? == "earlier"
   assert log.change(initial, pipe, "Info") is Err(_)
-  assert files.open(pipe) is Err(_)
+  assert files.open(pipe) is Err(errors.VmmError.Invalid)
+  if let Err(missing) = files.open(dir / "missing") { assert missing.errno == 2 } else { exit 1 }
   assert files.open(p"/dev/null") is Err(_)
   let opened = files.open(alias)?
   assert opened.read_at(0, 7)? == b"earlier"

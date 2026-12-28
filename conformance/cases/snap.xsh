@@ -286,7 +286,11 @@ proc crash(kit: guest.Kit) -> Result[Str] {
     for attempt in range(15) {
       let delay = attempt * 20
       let running = guest.serve(kit)?
-      let _ = session.play(running, [guest.restore()])?
+      let restored = session.play(running, [guest.restore()])
+      if (restored ?? []) != ["PUT /snapshot/load: 204"] {
+        session.close(running)
+        fail f"crash trial {attempt} could not restore the target: {(restored?).join(", ")}"
+      }
       let monitor = session.monitor(running)?
       let replaces = attempt % 2 == 1
       for name in ["state", "memory"] {
