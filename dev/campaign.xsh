@@ -10,6 +10,7 @@ if args != ["status"] {
   run --timeout=15s $runtime conformance/review-controls.xsh
   run --timeout=15s $runtime conformance/laputa-controls.xsh
   run --timeout=15s $runtime conformance/publication-controls.xsh
+  run --timeout=15s $runtime conformance/task-status-controls.xsh
   env ({XSH_MODULE_PATH: p"src".resolve()?.display()}) {
     run --timeout=10s $runtime tests/host/files.xsh
   }

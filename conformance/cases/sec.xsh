@@ -6,6 +6,7 @@ use disk
 use guest
 use probe
 use session
+use task_status
 use unit
 use virtio
 
@@ -39,11 +40,14 @@ pure distinct(values: List[Str]) -> Str {
 
 # The values that every thread of the monitor has for a field of its status.
 proc field(running: session.Session, name: Str) -> Result[Str] {
-  let values = collect {
-    for thread in fs.children(fp"/proc/{session.monitor(running)?}/task")? {
-      for line in (thread.path / "status").read_text()?.lines() { if line.starts_with(f"{name}:") { yield line.split(":")[1].trim() } }
+  var values: List[Str] = []
+  for thread in fs.children(fp"/proc/{session.monitor(running)?}/task")? {
+    guard let value = task_status.value((thread.path / "status").read_text()?, name) else {
+      fail f"missing or invalid {name} for {thread.path}"
     }
+    values += [value]
   }
+  fail "no monitor threads" if values.is_empty()
   Ok(f"{name} {distinct(values)}")
 }
 
