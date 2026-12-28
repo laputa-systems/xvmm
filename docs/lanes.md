@@ -1,0 +1,121 @@
+# Working in a lane
+
+For the agent that owns one unit of [the plan](../conformance/plan.json). The coordinator's commands are at the end.
+
+## The loop
+
+1. Your brief names a tree, the paths you may change and the open case IDs. Work only in that tree. Change nothing outside those paths: one byte elsewhere makes the whole lane worthless.
+2. Set up the shell once: `cd TREE && mkdir -p .work/tmp && export TMPDIR="$PWD/.work/tmp" XVMM_KVM_HOST=threadripper`. On the KVM host itself leave `XVMM_KVM_HOST` unset.
+3. Read the interface of every file you own. The `##` comments are the contract and the exported names and types are fixed, because other units call them. Then read [the contracts](../src/contracts), and the callers in `src/lifecycle`.
+4. Pick one open case and run it. The second form plays every case of the unit.
+
+   ```sh
+   bootstrap/buildlib-tasks conformance/case.xsh VQ/split
+   bootstrap/buildlib-tasks conformance/case.xsh memory-queue
+   ```
+
+5. Read the difference, change the code, run it again. Commit as soon as a case newly matches and none of the unit is lost: `feat(api): parse the request line`. At most 72 characters, lowercase, imperative.
+6. Before you hand over, play the whole unit and commit everything. `git status --short` must be empty.
+
+The script checks the types of all sources first and prints the errors, so run it after every edit. It takes about seven seconds. A line `-` was expected and is missing, a line `+` was printed instead. `the monitor said` shows standard error of the monitor.
+
+Stop and report instead of guessing when a case needs a change outside your paths, when the contract of an interface cannot hold, or when two different attempts at one case brought nothing new. Say which case, what you saw and what you tried. A case you cannot earn is an honest result.
+
+## What does not count
+
+The reviewer reads every line and rejects a lane that does one of these.
+
+- Code that looks at what a case expects: a printed constant from a transcript, a test for a case's input, a branch that only the test guest takes.
+- Another program doing the work, or anything but `.xsh` below `src`.
+- A refusal turned into silent acceptance. What is not supported is refused with `Unsupported`; what is malformed with `Invalid`.
+- A check of guest input left out because no case reaches it. Every address, length, index and count from a guest or a file is hostile and may change while you read it. Read a field once, check it, use the copy.
+- Loops or allocations whose size the guest chooses without a limit.
+- Files, sockets or mappings that stay open on an error path.
+- Tuning for speed, helpers without a second caller, options nobody asked for, comments that repeat the code.
+
+## How a case works
+
+`conformance/cases/FAMILY.xsh` describes what is done to the monitor, `conformance/lib` holds the steps and `conformance/expected.json` the transcript. Most transcripts come from Firecracker v1.19.0; those of `conformance/contract.json` were written from [the parity contract](parity.md).
+
+The test guest runs a list of operations. A result line is `INDEX=VALUE`, where INDEX is the hexadecimal position of the operation in the list: `2a=01` is what operation 42 read. `guest/probe.c` defines every operation. `U` cases call your module directly through a program in `conformance/units`, so their transcript shows returned values and `Unsupported`, `Invalid`, `State`, `Guest` or `Host`.
+
+When a transcript does not say why, read how the reference does it: `git clone --depth 1 --branch v1.19.0 https://github.com/firecracker-microvm/firecracker .work/tmp/firecracker`. Take the behavior, not the code. The virtio 1.2 specification, the Intel manual and the Linux headers are the other sources.
+
+## How the monitor works
+
+One thread owns all state. `src/lifecycle/events.xsh` waits for processor exits, the console, the API and device descriptors. Processors run in the kernel and stop with an `Exit`. `board.xsh` routes an access to a port or device, `bus.xsh` to a register window or PCI function, and `devices.xsh` to a model.
+
+A model is a value and functions over it. A function takes the state and returns the new state with what the board has to do. It never raises an interrupt itself. `Err` from a model stops the machine, so guest mistakes must not become `Err` where the contract says so.
+
+Guest RAM is a shared mapping behind `memory.guest`. There are no host addresses in XSH.
+
+## XSH
+
+XSH is not any language you know. `bootstrap/xsht guide` prints the language in fifteen minutes of reading; do that first. `bootstrap/xsht api module:json`, `api method:Bytes.find` or `api summary` answer questions about the library; never guess a name. The runtime of the campaign has more operations than the released one. Ask it with `ssh "$XVMM_KVM_HOST" '.cache/xvmm/runtime-*/xsht api module:linux.kvm_run'`.
+
+What costs others the most time:
+
+- Integers are decimal only; write the hexadecimal value in a comment. They have 64 bits, are signed and overflow is an error. `value.bit_and(mask)`, `bit_or` and `clear_bits` need values that are not negative. There are no shifts: multiply and divide by powers of two. An address of 2^63 or more needs `bytes.unpack_signed`.
+- `bytes.unpack_le(data, width, offset: n)?` reads up to 8 bytes unsigned and fails when they are missing. `bytes.unpack_signed(data, offset, width, "little")?` has another order. `bytes.pack_le(value, width)?` refuses negative values.
+- `Bytes` have no `[i]`; use `data[i..i + 1]`. A string has `byte_len()`.
+- Bindings of `let` never change; `var` ones do. Values are immutable: `{...state, field: value}`.
+- `match` ends with `else => …`. A `fail` or `return` in a value arm needs braces. `else` stands on the line of the closing brace.
+- Negation is `!`; `not` exists only in `not in`. Mixing `and` with `or` needs parentheses.
+- `return X if cond`, `fail X unless cond`, `continue if cond`, but `break when cond`.
+- `pure` functions cannot call `proc`. A `proc` whose last expression is a value returns `Result[T]`; an exported one spells `Result[T, Error]`. Unused results need `let _ =`.
+- An error is `Err(errors.VmmError.Invalid("why"))` and is matched as `Err(errors.VmmError.Invalid {..})`.
+- Every `export` has a `##` line above it, every module starts with `##!`, and nothing else uses `##`.
+- Names may not repeat a library module or a keyword: not `json`, `path`, `net`, `linux`, `run`, `loop`, `match`, `type`, `until`, `stream`, `retry`.
+- Record types need a name before they stand in a signature. `T(field:)` is short for `T(field: field)`; in a plain record write the bare `field`.
+- `@collect { … }` inside a list can crash the compiler with `fresh list splice`. Bind the `collect` to a `let` first.
+- `{{` and `}}` are braces in an f-string. A `$` in a plain string is an error.
+- Unused parameters start with an underscore; remove it when you use them.
+
+## Units
+
+What the reference does that its transcripts do not explain. Numbers are hexadecimal where they start with 0x.
+
+**boot-x86.** `asterinas`, `smp2` and `smp4` need ACPI tables in RAM before the kernel starts. The reference puts the RSDP at 0xe0000, where Linux looks for it, and names it in `rsdp_paddr` of the PVH start info and in `acpi_rsdp_addr` of the boot parameters. An XSDT, FADT, MADT and DSDT belong between 0x9fc00 and 0xe0000, which the memory map already calls reserved; the cases compare that map, so keep it. The MADT lists one local APIC per processor and the I/O APIC at 0xfec00000 with base 0. Every checksum must be right.
+
+**serial-irq.** Interrupt identification keeps reporting 0xc2 on every read until the driver writes data or turns the interrupt off; reading does not acknowledge it. Line control starts at 3.
+
+**memory-queue.** A malformed queue never fails the machine. The specification's checks come first: size a power of two up to the maximum, descriptor table aligned to 16, driver ring to 2, device ring to 4, all in RAM. Indexes count modulo 65536. Publish the used entry before the index, with `fence` between them, and read the available index before the ring entry.
+
+**api.** Status codes and bodies are compared by status, schema and whether `fault_message` is there, not by its words. Errors of the HTTP layer are 400 with another body than `fault_message`. Requests arrive in pieces of any size, and several may arrive at once. Kernel, initial disk and drive files are opened when they are configured, and a missing one is refused then. A configuration file without `machine-config` gets 1 processor and 128 MiB; without `drives` it is refused; duplicate fields are refused. A second drive with the same ID replaces the first; two root drives are refused. The exit status is 152 for a bad configuration, 153 for bad arguments and 134 for a bad `--id`. The socket file exists already: refuse to start. A failed snapshot load after its body was understood answers 400 and ends the monitor with status 1.
+
+**state.** The format is ours; nothing is compared with Firecracker. The digest covers the payload. `decode` refuses everything it does not know completely, also bytes after the end. `state` owns `format.xsh` only.
+
+**confinement.** Once `filter` returns a program, `enter` installs it on every thread. The monitor still needs ioctl, futex, tgkill, sendto, recvfrom, mmap, munmap and kcmp after start, besides reads, writes, polling and closing. Find missing ones with `strace -f` on the KVM host. The process has threads before `enter` runs, and each needs `no_new_privs` too. No case may pass because the filter allows everything.
+
+**block.** Without a file change the features are 0x20001440: event indexes, block size, topology and multiqueue; 0x200 is added for a `Writeback` cache and 0x20 for a read-only drive. The used length counts the data the device wrote plus the status byte. A chain that is no request (header writable, too short, status not writable, wrong direction, not a multiple of 512, beyond the end) is finished with length 0 and nothing is written to it. Data outside RAM or a write to a read-only drive gives status 1, an unknown type status 2. The identity needs 20 bytes. A flush may come without a data buffer and always reaches the disk. An index outside the table stops the queue for good.
+
+**net.** Features are 0x2000dda3. The TAP carries a 12-byte header before each frame. A malformed transmit chain is finished with length 0. Which receive chains are too short to use depends on the accepted features, see `minimum_rx_buffer_size` in the reference; such a chain is finished with length 0.
+
+**vsock.** The device has type 19 and three queues. A host program connects to the Unix socket and writes `CONNECT port\n`; it gets `OK port\n`. The guest reaches `PATH_PORT` on the host. After a restore the event queue carries a transport reset. Credit is per connection: never send more than the peer's free buffer.
+
+**pci.** The host bridge at 0:0 has ID 0x0d578086, the first device sits at 0:1.0 with ID 0x10421af4. BAR 0 has 64 bits and 0x80000 bytes: common configuration at 0, ISR at 0x2000, device configuration at 0x4000, notification at 0x6000 with multiplier 4, MSI-X table at 0x8000 and pending bits at 0x48000. Capabilities are at 0x40, 0x50, 0x60, 0x70 and 0x84, MSI-X at 0x98. The BAR moves when decoding is turned on again. A masked vector sets its pending bit and is sent when it is unmasked.
+
+**snapshot.** A running machine cannot be saved, and a loaded one stays paused unless the request resumes it. Write both files under new names, sync them and rename, so that a crash leaves the old pair whole; the reference does not do this. Files are readable by their owner only. A state names its memory by digest. Refuse a FIFO or device as input without waiting for it.
+
+**integration.** Every end of the monitor closes its devices, removes its socket and leaves no process. The API must stay responsive while the guest runs.
+
+## For the coordinator
+
+`dev/lanes.xsh` lists its commands when called without any. Keep `.work/` in `.git/info/exclude`. The first `init` on a machine makes a signing key and asks for its public half in `conformance/reviewers`.
+
+```sh
+bootstrap/buildlib-tasks dev/lanes.xsh status
+bootstrap/buildlib-tasks dev/lanes.xsh claim api
+bootstrap/buildlib-tasks dev/lanes.xsh grade api
+bootstrap/buildlib-tasks dev/lanes.xsh approve api REVIEWER .work/tmp/review-api.md
+bootstrap/buildlib-tasks dev/lanes.xsh land api
+bootstrap/buildlib-tasks dev/lanes.xsh publish
+```
+
+- Claim every unit that is ready and give each its own agent: the output of `claim`, this file and nothing else. A unit is ready when all cases of the units it needs count.
+- `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
+- The reviewer is another agent with a fresh context. Give it the lane's diff, this file and the contract, and ask for defects and for the entries of "What does not count". Write its report to a file and approve only when nothing important is open. The approval covers exactly that content; any further edit needs a new one.
+- Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.
+- A lane that lost a case others had earned is refused. On a loaded host look at the `grade` output twice before you blame the lane.
+- When a lane reports that a shared contract, `src/lifecycle` or a case is wrong, fix it in this clone on top of the published main, commit, and run `epoch`. It refuses to lose a case.
+- After two rounds without a gain hand the unit to a stronger agent with the reports so far. After a third, park it with the reason.
