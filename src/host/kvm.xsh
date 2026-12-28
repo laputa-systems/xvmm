@@ -105,7 +105,7 @@ export proc pulse_line(vm: Vm, line: Int) -> Result[Unit, Error] {
 ## Delivers a message-signaled interrupt.
 export proc signal(vm: Vm, address: Int, data: Int) -> Result[Unit, Error] {
   command(vm.fd, linux.net_constants().KVM_SIGNAL_MSI,
-          bytes.concat([bytes.pack_le(address, 8)?, bytes.pack_le(data, 4)?, bytes.zero(20)?]))
+          bytes.concat([bytes.pack_signed(address, 8, "little")?, bytes.pack_le(data, 4)?, bytes.zero(20)?]))
 }
 
 ## The processor features KVM can offer: 40-byte kvm_cpuid_entry2 records.
