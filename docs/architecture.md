@@ -32,7 +32,7 @@ PCI configuration ports and memory-mapped configuration space share device confi
 | src/virtio and src/devices | Split rings, feature negotiation, device reset, notifications, block, serial/interrupt/timer, net and vsock. Bounded queue size, traversal, allocation and requests. Refuse invalid descriptors rather than trusting guest memory. Typed services for all host effects. |
 | src/api + src/lifecycle | Strict request bounds, lifecycle states, ownership and cleanup, boot/config validation; distinguish malformed, unsupported, wrong-state, I/O and policy refusal. No API capability silently accepted but ignored. |
 | src/security | Privilege separation, syscall policy, descriptor inventory, restricted host paths and egress, credentials never inherited, resource caps, lifecycle and failure cleanup. Effects are not OS confinement. |
-| src/snapshot | Quiesce vCPUs AND device I/O, flush disks, serialize exact CPU/device/clock/interrupt/RAM state; atomic manifest, version and host compatibility. Full/Diff semantics first; no compatibility with Firecracker's opaque state blobs. |
+| src/snapshot | Quiesce vCPUs and device I/O, flush disks and capture CPU, devices, clocks, interrupts and RAM. Publish [one native slot generation](snapshot-publication.md) with the full disk images. Check version and host compatibility. Diff needs a separately versioned encoding. Refuse Firecracker state blobs. |
 | src/checkpoint + src/branch | Later generation DAG, clone isolation and crash durability, distinct identity/entropy/network policy. |
 | src/agent | Later XSH guest-side protocol, never a host command execution proxy. |
 

@@ -15,7 +15,7 @@ For the agent that owns one unit of [the plan](../conformance/plan.json). The co
    ```
 
 5. Read the difference, change the code, run it again. Commit as soon as a case newly matches and none of the unit is lost: `feat(api): parse the request line`. At most 72 characters, lowercase, imperative.
-6. Before you hand over, play the whole unit three times at once, `case.xsh UNIT UNIT UNIT`, which shows most races, and commit everything. `git status --short` must be empty. Do not push: the coordinator moves the lane onto main and publishes it.
+6. Before handoff, run `bootstrap/buildlib-tasks conformance/case.xsh UNIT UNIT UNIT` in one process. Serialize qualification batches on the host. Report every remaining failure and preserve the first result. Commit the scoped change and check that `git status --short` is empty. Only the coordinator publishes campaign main.
 
 The script checks the types of all sources first and prints the errors, so run it after every edit. It takes about seven seconds. A line `-` was expected and is missing, a line `+` was printed instead. `the monitor said` shows standard error of the monitor.
 
@@ -103,7 +103,7 @@ After validating the queues, the board calls `nic.activate` with the driver's ac
 
 **pci.** The host bridge at 0:0 has ID 0x0d578086, the first device sits at 0:1.0 with ID 0x10421af4. BAR 0 has 64 bits and 0x80000 bytes: common configuration at 0, ISR at 0x2000, device configuration at 0x4000, notification at 0x6000 with multiplier 4, MSI-X table at 0x8000 and pending bits at 0x48000. Capabilities are at 0x40, 0x50, 0x60, 0x70 and 0x84, MSI-X at 0x98. The BAR moves when decoding is turned on again. A masked vector sets its pending bit and is sent when it is unmasked.
 
-**snapshot.** A running machine cannot be saved, and a loaded one stays paused unless the request resumes it. Write both files under new names, sync them and rename, so that a crash leaves the old pair whole; the reference does not do this. Files are readable by their owner only. A state names its memory by digest. `kvm.supported_cpuid` returns the entries without the 8-byte header that `require_features` expects. Open what a load names with `host.files`, which refuses a FIFO or device without waiting for it. The machine a state describes is as hostile as a request: check it against the same limits.
+**snapshot.** Implement [native single-publication slots](snapshot-publication.md). Create only while paused. Native load stays paused until explicit resume. Preserve the Firecracker path tests separately. Refuse unsafe two-file replacement before mutation. Use owner-only files, validate the memory digest and apply request limits to decoded state. `kvm.supported_cpuid` returns entries without the eight-byte header that `require_features` expects. Open named inputs with `host.files`, which refuses FIFOs and devices without waiting.
 
 **integration.** Every end of the monitor closes its devices, removes its socket and leaves no process. The API must stay responsive while the guest runs.
 
@@ -127,7 +127,7 @@ bootstrap/buildlib-tasks dev/lanes.xsh land api
 bootstrap/buildlib-tasks dev/lanes.xsh publish
 ```
 
-- Claim every unit that is ready and give each its own agent: the output of `claim`, this file and nothing else. A unit is ready when all cases of the units it needs count.
+- `ready` means the dependencies count. Check [Status](roadmap.md#status) for parked units, ownership and the authorized milestone before claiming anything. Use the coordinator's current instructions even when a restored clone carries older ones. For XV1 claim one eligible unit at a time in roadmap order.
 - `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
 - Give a fresh reviewer the output of `review UNIT`, a checkout at that head, the diff from the named base and [the questions below](#reviewing-a-lane). Ask a stronger reviewer about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself and have the writer fix confirmed defects. Approve only after the reviewer returns the exact header and a report with no important findings open. Every rebase or edit requires a fresh review.
 - Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.
@@ -141,7 +141,19 @@ For a block candidate, run `tests/host/replacement.xsh` on the KVM host. A faile
 
 Use the pinned campaign XSH, a private working directory, a ten-second timeout and absolute XSH_MODULE_PATH entries for the candidate's `src` and the evaluator's `conformance/units/lib`. Use the latest host tests from the readiness branch. These checks require the corresponding implementations and earn no IDs.
 
-All cases of a lane pass before it is reviewed, so look for what no case shows. Read this file, the `##` contracts of the changed files, their callers and what the cases of the unit already prove. For every changed function ask:
+For PCI also run the trusted [subword guest](../tests/host/pci-subword.xsh) from the readiness root on Threadripper. Set `runtime` to the verified campaign XSH, `reference` to the pinned x86 Firecracker executable and `subject` to the clean candidate directory. Use a private TMPDIR. Both monitors must return the same literal transcript. With four bytes selected, narrow reads slice the aligned PCI_CFG register, including through the port path. A read crossing a dword returns all ones. Writes deliver the supplied bytes at the selected BAR offset even from another byte lane.
+
+```sh
+(
+  set -eu
+  unset XVMM_KVM_HOST
+  printf '%s  %s\n' 2f356bb4eeb6b2a2d7985825f68d88025a15d61b3018143c641c692de9da7c7a "$reference" | sha256sum -c -
+  export XSH_MODULE_PATH="$PWD/conformance/lib:$PWD/conformance"
+  agent-admit --class qualification --memory-max 768M --pids-max 128 --wait 120s -- timeout 30 "$runtime" tests/host/pci-subword.xsh -- "$reference" "$subject"
+)
+```
+
+A partial gain can come to review. Compare the gained and retained IDs, examine every open failure and look for what no case shows. Read this file, the `##` contracts of the changed files, their callers and what the cases of the unit already prove. For every changed function ask:
 
 - Which value can a hostile guest, client or file put here, including the largest and those of 2^63 and more? Which kind of error comes out, and is it the one the contract names?
 - What happens when the guest changes memory or an index between two steps? Can a wakeup be lost? Is the order of memory operations that of the reference?

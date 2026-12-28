@@ -1,12 +1,12 @@
 # Snapshot publication API v1
 
-This is a proposed XVMM extension for the private control socket. No route is enabled. The Firecracker-compatible `/snapshot/create` and `/snapshot/load` paths, their two independent filenames and all existing parity checks remain unchanged. Passing an extension test earns no credit for `L-X86:SNAP/crash`.
+This is the preferred native XVMM snapshot contract on the private control socket. No route is enabled yet. It deliberately replaces the Firecracker pair of caller-chosen paths with a supervisor-granted slot and an explicit generation. Native load leaves the machine paused and requires a separate resume. The legacy `/snapshot/create` and `/snapshot/load` requests, their evidence and their error contracts remain distinct. Refuse unsupported replacement before touching either file. A refusal cannot earn successful publication credit.
 
 ## One publication point
 
 Give a snapshot one name. Store the manifest, encoded machine state and full memory image in one regular file. Replacing that name with one same-directory rename switches all three together. A reader opens it once and uses the same descriptor throughout. Readers that opened the previous generation can finish without retaining a directory of obsolete files.
 
-The existing two-path reader can observe old state and new memory between renames, even if both temporary files were synced. A journal requiring recovery before reading cannot protect that reader immediately after a kill. Never silently adapt a two-path request to this format.
+Independent filenames give a reader two lookup points. Even after syncing both temporary files, a kill between renames can expose old state with new memory. Recovery before the next write cannot protect that reader. Never silently adapt a two-path request to this format. Keep the two-file evaluator as compatibility evidence. Before awarding `L-X86:SNAP/crash` for native publication, independently review the changed oracle, freeze the crash matrix below in a new evaluator epoch under the same ID, and retain the original compatibility result separately. No credit transfers between the two.
 
 ## Requests
 
