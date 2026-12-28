@@ -1,15 +1,124 @@
-##! Creates and loads snapshots of a stopped board.
+##! Creates and loads legacy snapshots of a stopped board.
 
+use api.config
+use api.http
 use api.routes
 use contracts.errors
+use contracts.layout
+use contracts.machine
+use devices.irq.keyboard
+use devices.serial.uart
+use host.kvm
 use lifecycle.board
+use lifecycle.bus
+use lifecycle.devices
+use memory.guest
+use snapshot.control.models
+use snapshot.control.transports
+use snapshot.state.capture
+use snapshot.state.format
+use snapshot.store.memory
+use snapshot.store.pair
 
-## Writes both files. The board stays paused and unchanged.
-export proc create(_paused: board.Board, _files: routes.SnapshotFiles) -> Result[board.Board, Error] {
-  Err(errors.VmmError.Unsupported("snapshots"))
+pure serial(port: uart.Uart) -> Result[Bytes, Error] {
+  Ok(bytes.concat([bytes.from_ints([port.interrupt_enable, port.line_control, port.modem_control, port.scratch,
+    if port.transmit_pending { 1 } else { 0 }])?, bytes.pack_le(port.divisor, 2)?, port.input]))
 }
 
-## Builds a paused board from both files.
-export proc load(_files: routes.LoadFiles) -> Result[board.Board, Error] {
-  Err(errors.VmmError.Unsupported("snapshots"))
+pure restore_serial(data: Bytes) -> Result[uart.Uart, Error] {
+  if data.len() < 7 or data.len() > 71 or bytes.unpack_le(data, 1, offset: 4)? > 1 { return Err(errors.VmmError.Invalid("serial snapshot")) }
+  Ok(uart.Uart(interrupt_enable: bytes.unpack_le(data, 1)?, line_control: bytes.unpack_le(data, 1, offset: 1)?,
+    modem_control: bytes.unpack_le(data, 1, offset: 2)?, scratch: bytes.unpack_le(data, 1, offset: 3)?,
+    transmit_pending: bytes.unpack_le(data, 1, offset: 4)? == 1, divisor: bytes.unpack_le(data, 2, offset: 5)?, input: data[7..]))
+}
+
+pure validate(description: machine.Machine) -> Result[Unit, Error] {
+  let invalid = errors.VmmError.Invalid("snapshot machine")
+  let count = description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
+  if count > layout.LAST_DEVICE_LINE - layout.FIRST_DEVICE_LINE + 1 or description.boot == null { return Err(invalid) }
+  var ids: List[Str] = []
+  for drive in description.drives {
+    if drive.root and !ids.is_empty() { return Err(invalid) }
+    if let uuid = drive.partuuid { if uuid.byte_len() > http.MAX_BODY { return Err(invalid) } }
+    if drive.id.byte_len() > http.MAX_BODY or drive.id in ids { return Err(invalid) }
+    ids += [config.check_id(drive.id)?]
+  }
+  ids = []
+  for interface in description.interfaces {
+    if let mac = interface.mac { if mac.len() != 6 { return Err(invalid) } }
+    if interface.id.byte_len() > http.MAX_BODY or interface.id in ids { return Err(invalid) }
+    ids += [config.check_id(interface.id)?]
+  }
+  Ok(())
+}
+
+## Writes both files. The board stays paused and unchanged.
+export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
+  validate(paused.machine)?
+  var records = [
+    format.Device(id: "uart", kind: "uart-v1", state: serial(paused.uart)?),
+    format.Device(id: "keyboard", kind: "keyboard-v1", state: paused.keyboard.output),
+    transports.save(paused.bus, paused.pending)?,
+  ]
+  for slot in paused.slots {
+    records += [format.Device(id: slot.id, kind: models.kind(slot.model), state: models.encode(slot.model)?)]
+  }
+  let saved = format.State(machine: paused.machine, processors: capture.processors(paused.vm)?, platform: capture.platform(paused.vm)?,
+    devices: records, memory_digest: memory.fingerprint(paused.ram)?)
+  pair.write(paused, files, format.encode(saved)?)?
+  Ok(paused)
+}
+
+## Builds a paused board from both files, without reloading boot images.
+export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
+  let state = pair.state(files.state)?
+  format.require_layout(state)?
+  let description = {...state.machine, track_dirty_pages: files.track_dirty_pages}
+  validate(description)?
+  let invalid = errors.VmmError.Invalid("snapshot device records")
+  guard let digest = state.memory_digest else { return Err(errors.VmmError.Invalid("missing memory digest")) }
+  let records = state.devices
+  let count = description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
+  if records.len() != count + 3 or records[0].id != "uart" or records[0].kind != "uart-v1" { return Err(invalid) }
+  if records[1].id != "keyboard" or records[1].kind != "keyboard-v1" or !records[1].state.is_empty() { return Err(invalid) }
+  let port = restore_serial(records[0].state)?
+  var vm = kvm.create()?
+  var held: guest.Memory? = null
+  var opened: List[devices.Opened] = []
+  let attempt = try {
+    for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
+    capture.restore(vm, state)?
+    let ram = memory.restore(p"/dev/shm", files.memory, description.memory, expected: digest)?
+    held = ram
+    let opening = devices.open_all(description)
+    opened = opening.opened
+    if let problem = opening.failure { Err(problem)? }
+    let original = bus.fresh([slot.model for slot in opened], description.pci)?
+    let restored = transports.restore(original, records[2], ram)?
+    var slots: List[board.Slot] = []
+    for index in range(opened.len()) {
+      let slot = opened[index]
+      let record = records[index + 3]
+      if record.id != slot.id or record.kind != models.kind(slot.model) { Err(invalid)? }
+      let model = models.restore(slot.model, record.state, bus.queues(restored.connected, index), ram.ranges, bus.accepted(restored.connected, index))?
+      slots += [board.Slot(id: slot.id, model:)]
+    }
+    for index in range(ram.ranges.len()) {
+      let region = ram.ranges[index]
+      kvm.map_memory(vm, index, region.start, ram.map, region.offset, region.length, log_dirty: description.track_dirty_pages)?
+    }
+    board.Board(machine: description, vm:, ram:, uart: port, keyboard: keyboard.Keyboard(), slots:, bus: restored.connected, pending: restored.pending)
+  }
+  if let Err(problem) = attempt {
+    var cleanup: List[Error] = []
+    if let Err(failure) = kvm.destroy(vm) { cleanup += [failure] }
+    for slot in opened {
+      if let Err(failure) = devices.close(slot.model) { cleanup += [failure] }
+    }
+    if let ram = held {
+      if let Err(failure) = guest.release(ram) { cleanup += [failure] }
+    }
+    if !cleanup.is_empty() { return Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem) }
+  }
+  attempt
 }
