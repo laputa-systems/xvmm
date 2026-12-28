@@ -56,7 +56,7 @@ let playable = [@[id for id in known if id.starts_with(LONG)], @[id for id in kn
 proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == frozen.cases[id].transcript }
 
 var results: Map[player.Played] = {}
-let first = player.play(subject, files, [evidence.name(id) for id in playable], jobs: 12, deadline: begun + START_DEADLINE * SECOND)?
+let first = player.play(subject, files, [evidence.name(id) for id in playable], jobs: 6, deadline: begun + START_DEADLINE * SECOND)?
 for index in range(playable.len()) { results[playable[index]] = first[index] }
 
 proc row(id: Str) -> Result[Row] {
