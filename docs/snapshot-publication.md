@@ -43,11 +43,26 @@ The state begins at byte 112. Use the existing checksummed `XVMMSTAT` format wit
 
 Each machine drive must match exactly one device record by ID. The `block-v1` record's state starts with the image length as a little-endian u64 and its raw 32-byte SHA-256, followed by the versioned block model state. The manifest's state digest binds those identities. GET and load must verify each image digest and reject missing, duplicate, unreferenced or misordered records. A drive path in machine metadata grants no access and must never be reopened on restore.
 
+### Block queue suffix
+
+The [block codec](../src/snapshot/store/block.xsh) uses exactly 44 bytes after the length and digest. Offsets below start at byte 40 of the device record. Integers are little-endian.
+
+| Relative bytes | Field |
+| --- | --- |
+| 0 | Version 1 |
+| 1 | Ready in bit 0, event index enabled in bit 1, other bits zero |
+| 2–3 | Position in the board's pending list, or 65535 for idle |
+| 4–11 | Negotiated feature mask |
+| 12–19 | Four u16 values for queue size, next available, next used and last settled |
+| 20–43 | Three 64-bit register images for the descriptor, driver and device addresses |
+
+Version 1 freezes the block feature mask at 0x20001440 plus VERSION_1, read-only and writeback as applicable. The machine supplies drive policy. A restored device must reconstruct capacity and identity from the staged image and drive ID. A ready block queue must fit guest RAM and have no unfinished synchronous request. Disabled queues can contain partially programmed addresses. Preserve their bits and validate before activation. The transport sets event indexing on activation, so a negotiated feature can precede the queue flag. A pending queue must already be ready and agree with the negotiated flag. In a block-only machine the pending positions must form a permutation starting at zero. Check global order again when supporting other devices.
+
 ### Checking the format
 
-`inspect` takes exactly 112 bytes, the descriptor's extent and three byte limits. Call it before allocating the state buffer. The returned sizes are unverified until the digests match. `verify` is an in-memory check for bounded fixtures. It requires the entire image to be available already. It checks the nested state checksum and processor layout, RAM length and binding, and each ordered block image. It refuses network and vsock configurations. The model suffix of a block record must be present but remains opaque. Successful verification says nothing about model validity, processor compatibility, authorization or durable publication.
+`inspect` takes exactly 112 bytes, the descriptor's extent and three byte limits. Call it before allocating the state buffer. The returned sizes are unverified until the digests match. `verify` is an in-memory check for bounded fixtures. It requires the entire image to be available already. It checks the nested state checksum and processor layout, RAM length and binding, each ordered block image, queue suffixes and pending positions. It refuses network and vsock configurations. Transport state, processor compatibility, authorization and durable publication require separate evidence.
 
-Run the controls from the readiness checkout on Threadripper. The first module directory supplies the reviewed state codec at the [XV0 checkpoint](roadmap.md#status). The readiness checkout alone has a stub for that codec. A clean recovery clone of the same revision can replace `subject`.
+Run the controls from the readiness checkout on Threadripper. The first module directory supplies the reviewed state codec, queues and devices at the [XV0 checkpoint](roadmap.md#status). The readiness checkout alone has stubs. A clean recovery clone of the same revision can replace `subject`.
 
 ```sh
 (
@@ -59,6 +74,7 @@ Run the controls from the readiness checkout on Threadripper. The first module d
   printf '%s  %s\n' 1037091d82cda3f075164ab4334c4aacf0bcc9deec37be4505e95117a985c195 "$runtime" | sha256sum -c -
   mkdir -p .work/tmp
   export TMPDIR="$PWD/.work/tmp" XSH_MODULE_PATH="$subject/src:$PWD/src"
+  agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/block-state.xsh
   agent-admit --memory-max 128M --pids-max 32 --wait 15s -- timeout 10 "$runtime" tests/host/manifest.xsh
 )
 ```

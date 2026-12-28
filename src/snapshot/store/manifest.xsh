@@ -3,7 +3,9 @@
 use contracts.errors
 use contracts.layout
 use contracts.machine
+use memory.guest
 use snapshot.state.format
+use snapshot.store.block
 
 ## Bytes to read before allocating space for state.
 export const SIZE = 112
@@ -44,8 +46,8 @@ export pure inspect(header: Bytes, extent: Int, limits: Limits) -> Result[Sizes,
   Ok(Sizes(state:, memory:))
 }
 
-## Verify an already bounded image. Block model bytes remain opaque. This is
-## not authorization to use paths, restore devices or execute any guest.
+## Check integrity and block queues of a bounded image. Restore requires separate
+## checks of transport state, resource grants and host compatibility.
 export pure verify(image: Bytes, limits: Limits) -> Result[format.State, Error] {
   return Err(invalid("short header")) when image.len() < SIZE
   let header = image[..SIZE]
@@ -68,16 +70,24 @@ export pure verify(image: Bytes, limits: Limits) -> Result[format.State, Error] 
     return Err(invalid("drive count"))
   }
   var seen = []
+  var positions = []
+  let ram = guest.ranges(sizes.memory)
   for index in range(config.drives.len()) {
     let record = saved.devices[index]
     if record.kind != "block-v1" { return Err(errors.VmmError.Unsupported("snapshot device encoding")) }
     if record.id.is_empty() or record.id != config.drives[index].id or record.id in seen { return Err(invalid("drive id")) }
     seen += [record.id]
     return Err(invalid("block record")) when record.state.len() <= 40
+    let bounds = block.Bounds(ram:, drive: config.drives[index], slots: config.drives.len())
+    let model = block.decode(record.state[40..], bounds)?
+    if let position = model.pending { positions += [position] }
     let length = bytes.unpack_signed(record.state, 0, 8, "little")?
     return Err(invalid("drive length")) when length < 0 or length > image.len() - cursor
     if hash.sha256(image[cursor..cursor + length]).hex() != record.state[8..40].hex() { return Err(invalid("drive digest")) }
     cursor += length
+  }
+  for index in range(positions.len()) {
+    return Err(invalid("pending queue order")) when index not in positions
   }
   return Err(invalid("trailing data")) when cursor != image.len()
   Ok(saved)

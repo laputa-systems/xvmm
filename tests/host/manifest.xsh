@@ -1,7 +1,10 @@
 use contracts.errors
 use contracts.machine
+use memory.guest
 use snapshot.state.format
+use snapshot.store.block as saved_block
 use snapshot.store.manifest
+use virtio.queue.ring
 
 const GEN = b"0123456789abcdef"
 const MIB = machine.MEBIBYTE
@@ -35,9 +38,12 @@ assert manifest.inspect(vector, extent, {...LIMITS, total: extent - 1}) is Err(_
 assert manifest.inspect(vector, extent, {...LIMITS, memory: MIB - 1}) is Err(_)
 assert manifest.inspect(vector, extent, {...LIMITS, state: 2}) is Err(_)
 
-pure block(id: Str, data: Bytes) -> Result[format.Device] {
-  let fields = bytes.concat([bytes.pack_le(data.len(), 8)?, hash.sha256(data).base64().base64_decode()?, b"model"])
-  Ok(format.Device(id:, kind: "block-v1", state: fields))
+pure block(drive: machine.Drive, data: Bytes, pending: Int?) -> Result[format.Device] {
+  let queue = ring.Queue(size: 8, ready: true, descriptors: 0, driver: 4096, device: 8192)
+  let bounds = saved_block.Bounds(ram: guest.ranges(MIB), drive:, slots: 2)
+  let suffix = saved_block.encode(saved_block.State(queue:, accepted: 0, pending:), bounds)?
+  let fields = bytes.concat([bytes.pack_le(data.len(), 8)?, hash.sha256(data).base64().base64_decode()?, suffix])
+  Ok(format.Device(id: drive.id, kind: "block-v1", state: fields))
 }
 
 pure container(saved: format.State, ram: Bytes, disks: Bytes, generation = GEN) -> Result[Bytes] {
@@ -51,10 +57,10 @@ let cpu = format.Processor(
   extended_control: bytes.zero(392)?, debug_registers: bytes.zero(128)?, local_apic: bytes.zero(1024)?,
   events: bytes.zero(64)?, run_state: bytes.zero(4)?, features: bytes.zero(8)?, msrs: bytes.zero(8)?, tsc_khz: 1,
 )
-let a = block("a", b"one")?
-let b = block("b", b"two")?
 let root = machine.Drive(id: "a", root: true, path: p"/never/open")
 let other = machine.Drive(id: "b", root: false, path: p"/also/absent")
+let a = block(root, b"one", 1)?
+let b = block(other, b"two", 0)?
 let config = machine.Machine(memory: MIB, drives: [root, other])
 let ram = bytes.zero(MIB)?
 let saved = format.State(
@@ -75,8 +81,12 @@ let broken: List[format.State] = [
   {...saved, memory_digest: null}, {...saved, memory_digest: hash.sha256(b"x").hex()},
   {...saved, machine: {...config, memory: 2 * MIB}}, {...saved, processors: []},
   {...saved, devices: [b, a]}, {...saved, devices: [a]}, {...saved, devices: [a, b, a]},
-  {...saved, devices: [a, a], machine: {...config, drives: [root, root]}},
+  {...saved, devices: [a, {...b, id: root.id}], machine: {...config, drives: [root, root]}},
   {...saved, devices: [a, {...b, state: b.state[..40]}]},
+  {...saved, devices: [a, block(other, b"two", null)?]},
+  {...saved, devices: [a, block(other, b"two", 1)?]},
+  {...saved, devices: [a, {...b, state: replace(b.state, 40, b"\x02")}]},
+  {...saved, devices: [a, {...b, state: replace(b.state, 60, b"\x01")}]},
   {...saved, devices: [a, {...b, kind: "unknown"}]},
   {...saved, devices: [a, {...b, state: replace(b.state, 0, bytes.pack_le(9223372036854775807, 8)?)}]},
 ]
@@ -85,7 +95,7 @@ for bad in broken {
 }
 let next_ram = replace(ram, 0, b"nonce")
 let next_cpu = {...cpu, registers: replace(cpu.registers, 0, b"nonce")}
-let next = {...saved, memory_digest: hash.sha256(next_ram).hex(), processors: [next_cpu], devices: [block("a", b"new")?, b]}
+let next = {...saved, memory_digest: hash.sha256(next_ram).hex(), processors: [next_cpu], devices: [block(root, b"new", null)?, b]}
 let replacement = container(next, next_ram, b"newtwo", generation: b"fedcba9876543210")?
 assert manifest.verify(replacement, LIMITS)? == next
 let dir = fs.tempdir()?
