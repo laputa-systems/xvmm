@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-XV0 paused for a Mac restart on 2026-12-27. Main was clean at `1950261` before this handoff. The inexpensive-agent dry run is half done. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
+XV0 is paused on **Threadripper** in `~/repos/laputa-systems/xvmm`. Resume there. No worker is running. The inexpensive-agent dry run is half done. Linux arm64 is parked by owner direction until hardware is available. Preserve every required ID.
 
 **Product.** XSH code in `src` creates the VM, owns guest memory, enters the processors and handles every exit. No C runs on the host side. It boots the probe guest over PVH and the Linux protocol, Linux 6.1 and Asterinas on one processor. The other parts have typed interfaces and refuse with `Unsupported`; the campaign's lanes fill them. The runtime is a build of XSH branch [feat/xvmm-kvm](https://github.com/laputa-systems/xsh/tree/feat/xvmm-kvm) at `3143553a3`, pinned in [runtime.json](../conformance/runtime.json) for the campaign only; the pinned release lacks its operations. That build is not linked with crabc, so `ABI/crabc-runtime` stays blocked.
 
@@ -15,11 +15,15 @@ The guest files and the runtime are only on Threadripper, in `~/.cache/xvmm/file
 **Dry run.** A scratch campaign runs the real tools with inexpensive agents. Nothing it writes to `src` may land in main before the owner opens XV1. It counts 82 IDs with units host, state, memory-queue, serial-irq and boot-x86 complete, each written by a DeepSeek flash worker and reviewed by a scout of the same model. The reviews found real defects, so the review step earns its cost. It lives in `.work/tmp/swarm` (clone), `.work/tmp/swarm-state` (store and key) and is driven by
 
 ```sh
-export TMPDIR="$PWD/.work/tmp" XVMM_KVM_HOST=threadripper XVMM_STATE="$PWD/.work/tmp/swarm-state"
+cd ~/repos/laputa-systems/xvmm
+unset XVMM_KVM_HOST
+export TMPDIR="$PWD/.work/tmp" XVMM_STATE="$PWD/.work/tmp/swarm-state"
 .work/tmp/swarm/bootstrap/buildlib-tasks .work/tmp/swarm/dev/lanes.xsh status
 ```
 
-If scratch is gone, restore into an empty `.work/tmp` at the same checkout path with `tar -xf ~/.local/state/xvmm/xv0-5e64ba7.tar -C .work/tmp` before running status. The private Mac archive includes the scratch signing key. Remove it with the scratch after the dry run. If both are gone, repeat from `init`.
+The transfer check on Threadripper confirmed 82/640 at `da7b596`, the API claim, matching Git refs and a passing local `L-X86:API/get-machine`. Keep `XVMM_KVM_HOST` unset even in lanes. Use the lane's own `.work/tmp` for its TMPDIR. Leave the Mac copy idle.
+
+If the swarm directories are gone, restore the transfer checkpoint from the primary checkout with `mkdir -p .work/tmp && tar -xzf ~/.local/state/xvmm/xv0-5e64ba7/swarm.tar.gz -C .work/tmp` before running status. Never overwrite newer work. The private archive contains the scratch signing key. Retire it with the dry run. The separate `scratch/ref` worktree has three uncommitted experimental changes at `317d6d5`, preserved in `~/.local/state/xvmm/xv0-5e64ba7/ref.patch`. Keep those changes separate from lane implementations. The sibling `previous/` holds the old untracked Threadripper sources for comparison.
 
 **Parked API lane.** Worker `usrw_30c429b0-3b55-43c8-90cf-a784365c5c2c` was cancelled for restart. Its partial edits are committed locally in `.work/tmp/swarm/.work/wt/api` on `lane/api` at `5e64ba7`. The store still points to `3d5f482`. No approval or landing. On Threadripper, `bootstrap/buildlib-tasks conformance/case.xsh api api api` matched 147/150. `L-X86:API/get-machine` matched. For `L-X86:API/refuse-uffd`, snapshot creation returned 400 instead of 204 before load, and the process stayed running instead of exiting 1. Trace creation first, including dependencies on the later snapshot unit. Keep the expected result.
 
@@ -36,7 +40,7 @@ Use a fresh worker with the existing claim. Run the typed-values gate from `3d5f
 2. Bring current main (including `9a840e0` and `f24ab93`) into the scratch clone. Merge main and the store's main, then run `approve epoch`, `epoch`, `approve evaluator`. Rebase conflicting lanes by hand and start fresh workers with the claim and review.
 3. Open `confinement`, `block`, `net` and `vsock` side by side, then `pci`, `snapshot` and `integration`. This tests what no implementation has exercised yet: the transcripts written by hand for SEC, U and SNAP, above all `SNAP/crash`, and CONSUMER with XVMM. Fix a wrong case, contract or guide in main, not in the scratch clone.
 4. Have a fresh agent review main since `af0b7d0`; the changes up to there were reviewed and their findings closed. Run `standards select --base af0b7d0` and apply its gate, then `dev/tasks.xsh run preflight` in a clone with its own `XVMM_STATE`; the new flow has not been run end to end.
-5. Remove the scratch: `.work/wt/ref` with branch `scratch/ref`, the swarm directories and their lanes, and on Threadripper `.work/tmp` of the XVMM checkout and `~/.cache/xvmm/files-{2ae44a4ddaf4de6b,74303d165de0654a,8379b3fe26e6a55e}`. The scratch campaign needs the current files directory until then.
+5. After verifying the handoff evidence, retire the dry run's swarm directories and lanes, its private archive, the reference worktree and branch after checking its edits, and obsolete Threadripper caches `~/.cache/xvmm/files-{2ae44a4ddaf4de6b,74303d165de0654a,8379b3fe26e6a55e}`. The primary checkout now shares Threadripper's `.work/tmp`. Remove only identified dry-run artifacts there.
 6. Report the XV0 evidence and apply the conditional opening below. Stop if a required check is missing or fails.
 
 **Known limits.** `BOOT-X86/shutdown` ends with 0 instead of 1 about once in fifty runs of Firecracker; freeze again when only that differs. Laputa's harness gives a monitor about half a second for its API socket although it reports five, so a late monitor gets three tries. The jail grants /dev/shm, because guest memory starts as an unlinked file there. The signing key is readable by the account that runs the agents, so it separates roles but does not stop a hostile one. An XSH compiler defect with a spliced inline `collect` still needs a report; its reproduction is `.work/tmp/t_f.xsh`.
