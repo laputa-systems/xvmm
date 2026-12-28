@@ -6,8 +6,9 @@
 use probe
 
 ## A monitor. program is its argument vector inside the sandbox; binds are
-## pairs of host and sandbox paths it can read.
-export type Subject = {name: Str, program: List[Str], binds: List[Str]}
+## pairs of host and sandbox paths it can read. modules is where its runtime
+## looks for modules.
+export type Subject = {name: Str, program: List[Str], binds: List[Str], modules: Str = "/subject/src"}
 
 ## What a run may use beyond the default. network gives it a network namespace
 ## of its own that holds the interface tap0 and the far end of it.
@@ -68,7 +69,7 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
     "--dev", "/dev", "--proc", "/proc",
     @(if allowance.kvm { ["--dev-bind", "/dev/kvm", "/dev/kvm"] } else { [] }),
     @(if allowance.network { ["--dev-bind", "/dev/net/tun", "/dev/net/tun"] } else { [] }),
-    @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", "/subject/src", "--",
+    @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", subject.modules, "--",
     @subject.program, @words,
   ])
 }

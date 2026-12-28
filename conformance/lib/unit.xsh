@@ -14,7 +14,7 @@ export type Outcome = {shown: Str, status: Int?, errors: Str}
 export proc attempt(kit: guest.Kit, name: Str, words: List[Str] = []) -> Result[Outcome, Error] {
   fail "only the source tree of a candidate has modules" unless "/subject/src" in kit.subject.binds
   let units = process.script_path()?.resolve()?.parent() / "units"
-  let subject = session.Subject(name:, program: ["/runtime", f"/units/{name}.xsh", "--"], binds: [@kit.subject.binds, units.display(), "/units"])
+  let subject = session.Subject(name:, program: ["/runtime", f"/units/{name}.xsh", "--"], binds: [@kit.subject.binds, units.display(), "/units"], modules: "/units/lib:/subject/src")
   let running = session.open(subject, kit.dir, words, allowance: {kvm: false, network: false})?
   defer session.close(running)?
   let status = session.finished(running, ENDING)?

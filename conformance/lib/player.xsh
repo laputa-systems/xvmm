@@ -29,7 +29,7 @@ export proc play(subject: session.Subject, files: Path, ids: List[Str], jobs = 8
   defer {
     run rm -rf $root
   }
-  let settled = ids |> par-map(jobs:, settle: true) { |id| one(subject, files, id, root / id.replace("/", with: "-"))? } |> collect
+  let settled = ids |> par-map(jobs:, settle: true) { |id| one(subject, files, id, root / id.replace("/", with: "-").replace(":", with: "-"))? } |> collect
   Ok([match settled[index] {
     Ok(played) => played
     Err(problem) => Played(id: ids[index], transcript: "", failure: problem.message, ms: 0)

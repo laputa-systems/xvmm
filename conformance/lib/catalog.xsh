@@ -6,6 +6,7 @@ use cases.blk
 use cases.boot_x86
 use cases.cfg
 use cases.irq
+use cases.modules
 use cases.network
 use cases.pci
 use cases.ram
@@ -15,8 +16,10 @@ use cases.vq
 use cases.vsock
 use guest
 
-## Plays the scenario of a case and returns its transcript.
+## Plays the scenario of a case and returns its transcript. The ID of a case for
+## one platform has no profile; the others start with U:.
 export proc play(id: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if id.starts_with("U:") { return modules.play(id[2..].split("/")[0], id.split("/")[1], kit) }
   let family = id.split("/")[0]
   let name = id.split("/")[1]
   match family {
