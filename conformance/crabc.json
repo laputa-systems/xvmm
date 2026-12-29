@@ -1,0 +1,10 @@
+{
+  "xsh_commit": "7455894643bc47e87b0b9a108772652d0dbc5203",
+  "crabc_release": "release-d783a6435c41f0878d7556039c93f2fdb12867ba",
+  "crabc_commit": "d783a6435c41f0878d7556039c93f2fdb12867ba",
+  "archive_sha256": "2e611be906e0bf2ad5ba00bbcbd7ed9b4cfbbb381ad96c374dcdb9af2a6bd888",
+  "archive_size": 2000916,
+  "libc_archive_sha256": "f30ce1d43b1eece286dd96f7d8b52ac15221a92fd868a10fb334ddf4be7d2bae",
+  "libc_members": 1719,
+  "libc_receipts": "20d88cb68d0ec28c6ac10ffae57d55e6725da1b146e5d0346a63cd336f8b11e8"
+}

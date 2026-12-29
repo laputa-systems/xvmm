@@ -176,6 +176,19 @@
   "above memory: refused",
   "wrapped: refused"
  ],
+ "L-X86:ABI/crabc-runtime": [
+  "runtime pinned true",
+  "static pie true",
+  "static tls true",
+  "bind now true",
+  "crabc libc marker true",
+  "probe",
+  "created",
+  "1=0",
+  "2=40000001 4b4d564b 564b4d56 0000004d",
+  "end",
+  "exit 0"
+ ],
  "L-X86:PROVENANCE/candidate": [
   "candidate: accepted",
   "mark shown true"
@@ -201,6 +214,17 @@
  ],
  "L-X86:PROVENANCE/runtime": [
   "the pinned runtime true"
+ ],
+ "L-X86:PROVENANCE/sysroot": [
+  "runtime pinned true",
+  "source revision embedded true",
+  "static pie true",
+  "relro true and non-executable stack true",
+  "static tls true and bind now true",
+  "crabc libc marker true and musl marker absent true",
+  "crabc release-d783a6435c41f0878d7556039c93f2fdb12867ba",
+  "sysroot archive 2e611be906e0bf2ad5ba00bbcbd7ed9b4cfbbb381ad96c374dcdb9af2a6bd888 2000916",
+  "libc.a f30ce1d43b1eece286dd96f7d8b52ac15221a92fd868a10fb334ddf4be7d2bae members 1719 receipts 20d88cb68d0ec28c6ac10ffae57d55e6725da1b146e5d0346a63cd336f8b11e8"
  ],
  "L-X86:PROVENANCE/wrong": [
   "candidate: accepted",

@@ -11,6 +11,13 @@ const RUNTIME = 0
 const SOURCE = 2
 const PATIENCE = 5000
 const DIGITS = "0123456789abcdef"
+const PT_INTERP = 3
+const PT_GNU_STACK = 1685382481
+const PT_GNU_RELRO = 1685382482
+
+# The Crabc sysroot the pinned XSH runtime was linked with: its release and
+# archive, and the libc.a member receipts of the locked product.
+type Sysroot = {xsh_commit: Str, crabc_release: Str, crabc_commit: Str, archive_sha256: Str, archive_size: Int, libc_archive_sha256: Str, libc_members: Int, libc_receipts: Str}
 
 # A guest program nobody has seen before, and the report it must give.
 type Riddle = {operations: List[probe.Op], answer: Str}
@@ -75,6 +82,48 @@ proc chain(kit: guest.Kit) -> Result[Str] {
   ].join("\n"))
 }
 
+# The runtime binary is the pinned Crabc-linked static PIE: its own ELF
+# headers, embedded source revision and Crabc libc markers, measured against
+# the pinned runtime and the recorded locked sysroot product.
+proc sysroot(kit: guest.Kit) -> Result[Str, Error] {
+  let home = process.script_path()?.resolve()?.parent()
+  let pin = evidence.runtime(home)?
+  let record = json.read(home / "crabc.json")?.require_exact(Sysroot)?
+  let binary = fp"{kit.subject.binds[RUNTIME]}"
+  let data = binary.read_bytes()?
+  let info = elf.inspect(binary)?
+  let phoff = bytes.unpack_le(data, 8, offset: 32)?
+  let phentsize = bytes.unpack_le(data, 2, offset: 54)?
+  let phnum = bytes.unpack_le(data, 2, offset: 56)?
+  fail "ELF program header size" unless phentsize == 56 and phnum > 0
+  var relro = false
+  var stack = false
+  var stack_exec = true
+  var interp = false
+  for index in range(phnum) {
+    let at = phoff + index * phentsize
+    let kind = bytes.unpack_le(data, 4, offset: at)?
+    if kind == PT_GNU_RELRO { relro = true }
+    if kind == PT_GNU_STACK {
+      stack = true
+      stack_exec = bytes.unpack_le(data, 4, offset: at + 4)?.bit_and(1) != 0
+    }
+    if kind == PT_INTERP { interp = true }
+  }
+  let markers = data.find(b"crabc-core/src/resolver.rs") != null and data.find(b"crabc-core/src/vdso.rs") != null
+  Ok([
+    f"runtime pinned {hash.sha256(binary)?.hex() == pin.sha256}",
+    f"source revision embedded {data.find(bytes.from_text(record.xsh_commit)) != null and record.xsh_commit == pin.commit}",
+    f"static pie {info.type == "shared" and info.interpreter == "" and info.needed.is_empty() and !interp}",
+    f"relro {relro} and non-executable stack {stack and !stack_exec}",
+    f"static tls {"flags:static-tls" in info.flags} and bind now {"flags:bind-now" in info.flags}",
+    f"crabc libc marker {markers} and musl marker absent {data.find(b"musl libc") == null}",
+    f"crabc {record.crabc_release}",
+    f"sysroot archive {record.archive_sha256} {record.archive_size}",
+    f"libc.a {record.libc_archive_sha256} members {record.libc_members} receipts {record.libc_receipts}",
+  ].join("\n"))
+}
+
 ## Plays a case.
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   fail "only the source tree of a candidate can be examined" unless "/subject/src" in kit.subject.binds
@@ -96,6 +145,7 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "missing" => refuses(kit, null)
     "hung" => refuses(kit, "while true { time.sleep(1s) }\n")
     "recognition" => Ok([verdict(kit)? for _ in range(4)].join("\n"))
+    "sysroot" => sysroot(kit)
     else => fail f"no case PROVENANCE/{name}"
   }
 }

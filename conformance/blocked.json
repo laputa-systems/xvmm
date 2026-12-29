@@ -1,7 +1,5 @@
 {
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
   "M-ARM:": "XSH has no Hypervisor.framework interface yet",
-  "L-X86:CONSUMER/asterinas-": "the pinned Laputa has no test of this for Asterinas guests",
-  "L-X86:ABI/crabc-runtime": "the pinned XSH runtime is not linked with crabc yet",
-  "L-X86:PROVENANCE/sysroot": "the pinned XSH runtime is not linked with crabc yet"
+  "L-X86:CONSUMER/asterinas-": "the pinned Laputa has no test of this for Asterinas guests"
 }

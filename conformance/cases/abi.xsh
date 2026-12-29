@@ -1,11 +1,13 @@
 ##! The virtualization boundary: VM, processors, memory, exits and interrupts.
 
+use evidence
 use guest
 use probe
 use session
 
 const MIB = 1048576
 const UNUSED = 3489660928
+const RUNTIME = 0
 
 proc cancel(kit: guest.Kit) -> Result[Str] {
   guest.prepare(kit, [probe.say("waiting"), probe.pause(60000)])
@@ -51,6 +53,27 @@ proc kvm_api(kit: guest.Kit) -> Result[Str] {
   Ok([f"{name}: {name in targets}" for name in ["anon_inode:kvm-vm", "anon_inode:kvm-vcpu:0", "anon_inode:kvm-vcpu:1", "anon_inode:kvm-vcpu:2"]].join("\n"))
 }
 
+# The pinned XSH runtime links the Crabc sysroot: static PIE, static TLS, immediate
+# binding, no interpreter or shared libraries, and Crabc's libc objects in the
+# binary. The KVM boundary runs on it through the probe guest.
+proc crabc_runtime(kit: guest.Kit) -> Result[Str, Error] {
+  let home = process.script_path()?.resolve()?.parent()
+  let pin = evidence.runtime(home)?
+  let binary = fp"{kit.subject.binds[RUNTIME]}"
+  let info = elf.inspect(binary)?
+  let data = binary.read_bytes()?
+  let markers = data.find(b"crabc-core/src/resolver.rs") != null and data.find(b"crabc-core/src/vdso.rs") != null
+  let report = guest.play(kit, [probe.say("created"), probe.processor(), probe.cpuid(1073741824)], machine: guest.Machine(vcpus: 2))?
+  Ok([
+    f"runtime pinned {hash.sha256(binary)?.hex() == pin.sha256}",
+    f"static pie {info.type == "shared" and info.interpreter == "" and info.needed.is_empty()}",
+    f"static tls {"flags:static-tls" in info.flags}",
+    f"bind now {"flags:bind-now" in info.flags}",
+    f"crabc libc marker {markers}",
+    @report.lines(),
+  ].join("\n"))
+}
+
 ## Plays a case.
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   let near = probe.SCRATCH
@@ -92,6 +115,7 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
       guest.refusal(guest.start(kit, guest.Machine(), allowance: {kvm: false, network: false})?)
     }
     "kvm-api" => kvm_api(kit)
+    "crabc-runtime" => crabc_runtime(kit)
     else => fail f"no case ABI/{name}"
   }
 }
