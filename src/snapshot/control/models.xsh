@@ -80,6 +80,7 @@ proc network(device: nic.Nic, data: Bytes, queues: List[ring.Queue], ranges: Lis
     if (chain.buffers |> map .length |> sum()) != pending_tx.len() { return Err(invalid) }
   }
   if (saved.accepted != null) != activated { return Err(invalid) }
+  if (saved.rx_stopped and !queues[0].ready) or (saved.tx_stopped and !queues[1].ready) { return Err(invalid) }
   if !balanced(queues[0], saved.rx_chains.len()) or !balanced(queues[1], if saved.pending_chain == null { 0 } else { 1 }) { return Err(invalid) }
   let minimum = if accepted.bit_and(32768) != 0 { 12 } else if accepted.bit_and(1408) != 0 { 65562 } else { 1526 }
   var capacity = 0

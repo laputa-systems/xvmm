@@ -81,8 +81,14 @@ pure decode(original: bus.Bus, record: format.Device) -> Result[Restored, Error]
   }
 }
 
-## Validates each ring before reading the guest's available index. No descriptor is taken.
-export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory) -> Result[Restored, Error] {
+pure balanced(queue: ring.Queue, retained: Int) -> Bool {
+  queue.settled == queue.next_used and queue.next_available == (queue.next_used + retained) % 65536
+}
+
+## Validates each ring before reading the guest's available index. No descriptor is
+## taken. drives marks the block devices, whose queue the device can disable
+## with its cursors still balanced; every other non-ready queue is untouched.
+export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory, drives: List[Bool]) -> Result[Restored, Error] {
   let invalid = errors.VmmError.Invalid("snapshot queues")
   guard let restored = decode(original, record) else { return Err(invalid) }
   let connected = restored.connected
@@ -98,6 +104,7 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory)
     if item.queue < 0 or item.queue >= queues.len() or !queues[item.queue].ready { return Err(invalid) }
     pending += [item]
   }
+  if drives.len() != features.len() { return Err(invalid) }
   for index in range(features.len()) {
     let queues = bus.queues(connected, index)
     let accepted = bus.accepted(connected, index)
@@ -110,7 +117,10 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory)
       if !half(queue.next_available) or !half(queue.next_used) or !half(queue.settled) or !half(queue.size) { return Err(invalid) }
       if queue.event_index != (started and accepted.bit_and(536870912) != 0) { return Err(invalid) }
       if current < 11 and queue != ring.Queue(size: ring.MAX_SIZE) { return Err(invalid) }
-      if current != 15 and (queue.next_available != 0 or queue.next_used != 0 or queue.settled != 0) { return Err(invalid) }
+      if queue.next_available != 0 or queue.next_used != 0 or queue.settled != 0 {
+        if current != 15 { return Err(invalid) }
+        if !queue.ready and (!drives[index] or !balanced(queue, 0)) { return Err(invalid) }
+      }
       if !queue.ready or !bus.active(connected, index) { continue }
       if ring.validate(queue, ram.ranges) is Err(_) { return Err(invalid) }
       let available = bytes.unpack_le(guest.read(ram, queue.driver + 2, 2)?, 2)?

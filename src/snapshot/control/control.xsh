@@ -33,6 +33,13 @@ pure restore_serial(data: Bytes) -> Result[uart.Uart, Error] {
     transmit_pending: bytes.unpack_le(data, 1, offset: 4)? == 1, divisor: bytes.unpack_le(data, 2, offset: 5)?, input: data[7..]))
 }
 
+pure is_drive(model: devices.Model) -> Bool {
+  match model {
+    devices.Block(_) => true
+    else => false
+  }
+}
+
 pure device_count(description: machine.Machine) -> Int {
   description.drives.len() + description.interfaces.len() + (if description.vsock == null { 0 } else { 1 })
 }
@@ -66,7 +73,7 @@ export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[b
   validate(paused.machine)?
   let transport = transports.save(paused.bus, paused.pending)?
   let original = bus.fresh([slot.model for slot in paused.slots], paused.machine.pci)?
-  let _ = transports.restore(original, transport, paused.ram)?
+  let _ = transports.restore(original, transport, paused.ram, [is_drive(slot.model) for slot in paused.slots])?
   var records = [
     format.Device(id: "uart", kind: "uart-v1", state: serial(paused.uart)?),
     format.Device(id: "keyboard", kind: "keyboard-v1", state: paused.keyboard.output),
@@ -133,7 +140,7 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
     opened = opening.opened
     if let problem = opening.failure { Err(problem)? }
     let original = bus.fresh([slot.model for slot in opened], description.pci)?
-    let restored = transports.restore(original, records[2], ram)?
+    let restored = transports.restore(original, records[2], ram, [is_drive(slot.model) for slot in opened])?
     var pending = restored.pending
     var connected = restored.connected
     var interrupts: List[Int] = []
