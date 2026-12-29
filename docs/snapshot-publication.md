@@ -8,7 +8,7 @@ Restored disks use private files unlinked before copying. The board retains only
 
 ## One publication point
 
-Give a snapshot one name. Store the manifest, encoded machine state and full memory image in one regular file. Replacing that name with one same-directory rename switches all three together. A reader opens it once and uses the same descriptor throughout. Readers that opened the previous generation can finish without retaining a directory of obsolete files.
+Give a snapshot one name. Store the manifest, encoded machine state and full memory image in one regular file. Replacing that name with one same-directory rename switches all three together. Before reading any bytes, match the opened descriptor to a validated directory entry. If successive replacements prevent that match, a reader may reopen up to three times before returning 409. Once admitted, the reader uses the same descriptor throughout and can finish after replacement without retaining a directory of obsolete files.
 
 Independent filenames give a reader two lookup points. Even after syncing both temporary files, a kill between renames can expose old state with new memory. Recovery before the next write cannot protect that reader. Never silently adapt a two-path request to this format. Keep the two-file evaluator as compatibility evidence. Before awarding `L-X86:SNAP/crash` for native publication, independently review the changed oracle, freeze the crash matrix below in a new evaluator epoch under the same ID, and retain the original compatibility result separately. No credit transfers between the two.
 
@@ -71,7 +71,7 @@ Each machine drive must match exactly one device record by ID. The `block-v1` re
 4. Replace the slot with a single atomic rename. Sync its parent directory before reporting success. Never attempt to roll back a published name on a sync error. The source VM remains paused.
 5. On load verify both digests, the generation, layout, host compatibility and device bounds before allowing any guest execution. Stage a fresh board with independent writable RAM. Reopen resources only under current grants. Invalid requests and phase conflicts leave the monitor alive. If an admitted load fails, destroy any staged board, deliver the error and exit with status 1. On success transfer ownership once. Require a separate resume request.
 
-Native creation can capture anonymous restored drives through their open descriptors and republish a restored vsock. Legacy creation returns Unsupported before writing either file while any drive has anonymous backing or the vsock listener uses a process-local path under `/proc/self/fd`. Replace each anonymous drive with a named backing using `PATCH /drives/{id}` before creating a legacy pair. A natively restored vsock still requires native publication because another monitor cannot reuse the directory descriptor in its listener path.
+Native creation can capture drives through their open descriptors and republish a restored vsock. Legacy creation returns Unsupported before writing either file while any drive has anonymous backing or any drive or vsock listener uses a process-local path under `/proc/self/fd`. Use `PATCH /drives/{id}` to give each such drive a persistent backing path before creating a legacy pair. A natively restored vsock still requires native publication because another monitor cannot reuse the directory descriptor in its listener path.
 
 ## Independent acceptance
 

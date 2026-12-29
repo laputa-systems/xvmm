@@ -114,6 +114,14 @@ proc denied(dir: Path, name: Str) -> Result[Unit] {
   fail "accepted unsafe slot"
 }
 
+proc replace_disk(monitor: events.Monitor, path: Path) -> Result[events.Monitor] {
+  let body = json.encode({drive_id: "disk", path_on_host: path.display()})?
+  let request = http.Request(method: "PATCH", path: "/drives/disk", body: bytes.from_text(body))
+  let handled = routes.handle(monitor.control, request)?
+  if let routes.Perform(effect) = handled.decision { return events.perform(monitor, effect) }
+  fail "replacement refused"
+}
+
 proc restored_copy(parent: Path, dir: Path, generation: Str, source: board.Board) -> Result[Unit] {
   let before = events.Monitor(control: {...paused, phase: routes.Configuring}, server: null, board: null,
     log: log.Log(id: "test", level: log.Off), console: false)
@@ -144,14 +152,25 @@ proc restored_copy(parent: Path, dir: Path, generation: Str, source: board.Board
   assert !files.state.exists()? and !files.memory.exists()?
   let path = parent / "replacement"
   path.write(contents)
-  let body = json.encode({drive_id: "disk", path_on_host: path.display()})?
-  let request = http.Request(method: "PATCH", path: "/drives/disk", body: bytes.from_text(body))
-  let handled = routes.handle(loaded.control, request)?
-  if let routes.Perform(effect) = handled.decision {
-    let updated = events.perform(loaded, effect)?
-    guard let replaced = updated.board else { fail "missing replacement board" }
-    current = replaced
-  } else { fail "replacement refused" }
+  let fd = unix.open_fd(path)?
+  defer unix.close_fd(fd)
+  let local_path = fp"/proc/self/fd/{fd}"
+  let local = replace_disk(loaded, local_path)?
+  guard let patched = local.board else { fail "missing patched board" }
+  current = patched
+  assert current.machine.drives[0].path == local_path
+  if let devices.Block(device) = current.slots[0].model {
+    assert device.backing == block.Named and device.drive.path == local_path
+  } else { fail "missing patched disk" }
+  if let Err(problem) = control.create(current, files) {
+    assert problem is errors.VmmError.Unsupported
+  } else { fail "legacy snapshot captured a descriptor path" }
+  assert !files.state.exists()? and !files.memory.exists()?
+  let published = slots.publish(dir, "descriptor", null, current)?
+  assert slots.generation(dir, "descriptor")? == published
+  let updated = replace_disk(local, path)?
+  guard let replaced = updated.board else { fail "missing replacement board" }
+  current = replaced
   let _ = control.create(current, files)?
   assert pair.state(files.state)?.machine.drives[0].path == path
   assert files.memory.exists()?
@@ -237,7 +256,15 @@ proc publication(parent: Path) -> Result[Unit] {
     block.close(copy)?
   }
   guest.write(ram, 0, b"new")?
-  let second = slots.publish(dir, "base", first, source)?
+  let raced = fs.open_file(path, writable: false)?
+  let second = match slots.publish(dir, "base", first, source) {
+    Ok(value) => value
+    Err(problem) => { raced.close()?; return Err(problem) }
+  }
+  let refreshed = slots.refresh_reader(path, raced)?
+  defer refreshed.close()
+  assert image.verify(refreshed)?.generation == second
+  assert raced.identity() is Err(_)
   restored_copy(parent, dir, second, source)?
   listener_capture(parent, dir, source)?
   assert first != second and image.verify(old)?.generation == first
@@ -256,6 +283,11 @@ proc publication(parent: Path) -> Result[Unit] {
   (dir / "alias").unlink()
   path.chmod(0o644)
   denied(dir, "base")?
+  let unsafe = fs.open_file(path, writable: false)?
+  if let Err(problem) = slots.refresh_reader(path, unsafe) {
+    assert problem is slots.Failure.Denied
+  } else { fail "accepted unsafe refreshed slot" }
+  assert unsafe.identity() is Err(_)
   path.chmod(0o600)
   (dir / "sub").mkdir()
   denied(dir, "sub")?

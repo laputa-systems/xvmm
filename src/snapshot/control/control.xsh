@@ -80,7 +80,9 @@ export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[b
   }
   for slot in paused.slots {
     if let devices.Block(device) = slot.model {
-      if device.backing == block.Anonymous { return Err(errors.VmmError.Unsupported("legacy snapshot needs named drives")) }
+      if device.backing == block.Anonymous or device.drive.path.starts_with(PROCESS_FDS) {
+        return Err(errors.VmmError.Unsupported("legacy snapshot needs persistent drive paths"))
+      }
     }
   }
   let saved = save(paused, memory.fingerprint(paused.ram)?)?

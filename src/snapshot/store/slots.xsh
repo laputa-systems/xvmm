@@ -54,25 +54,39 @@ export proc owned(uid: Int, mode: Int, links: Int) -> Bool {
   uid == applet.current_euid() and mode.bit_and(0o7777) == 0o600 and links == 1
 }
 
-proc opened(path: Path, writable: Bool) -> Result[FsFile, Error] {
+type Identity = {dev: Int, ino: Int}
+
+proc admitted(path: Path) -> Result[Identity, Error] {
   let info = fs.stat(path, follow_symlinks: false)?
   if info.kind != "file" or !owned(info.uid, info.mode, info.nlink) { return Err(Failure.Denied("unsafe slot")) }
-  let file = fs.open_file(path, writable:)?
-  let checked = try {
-    let identity = file.identity()?
-    if identity.dev != info.dev or identity.ino != info.ino {
-      # A concurrent rename can switch the name between stat and open.
-      let current = fs.stat(path, follow_symlinks: false)?
-      if writable or current.dev != identity.dev or current.ino != identity.ino { Err(Failure.Conflict("changed slot"))? }
-      if current.kind != "file" or !owned(current.uid, current.mode, current.nlink) { Err(Failure.Denied("unsafe slot"))? }
-    }
-    ()
-  }
-  if let Err(problem) = checked {
+  Ok({dev: info.dev, ino: info.ino})
+}
+
+## Takes ownership of a reader that raced rename. FsFile exposes identity
+## but no owner or mode, so admission needs a matching validated name.
+export proc refresh_reader(path: Path, candidate: FsFile) -> Result[FsFile, Error] {
+  var file = candidate
+  const REOPENS = 3
+  for attempt in range(REOPENS + 1) {
+    let checked = try { admitted(path)? == file.identity()? }
+    if let Ok(matches) = checked { if matches { return Ok(file) } }
     file.close()?
-    return Err(problem)
+    if let Err(problem) = checked { return Err(problem) }
+    if attempt == REOPENS { break }
+    file = fs.open_file(path, writable: false)?
   }
-  Ok(file)
+  Err(Failure.Conflict("changed slot"))
+}
+
+proc opened(path: Path, writable: Bool) -> Result[FsFile, Error] {
+  let prior = admitted(path)?
+  let file = fs.open_file(path, writable:)?
+  let identity = file.identity()
+  if let Err(problem) = identity { file.close()?; return Err(problem) }
+  if identity? == prior { return Ok(file) }
+  if !writable { return refresh_reader(path, file) }
+  file.close()?
+  Err(Failure.Conflict("changed slot"))
 }
 
 proc target(dir: Path, name: Str) -> Result[Path, Error] {
