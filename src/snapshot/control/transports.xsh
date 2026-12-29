@@ -101,7 +101,7 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory,
   for item in restored.pending {
     if item.device < 0 or item.device >= features.len() or item in pending { return Err(invalid) }
     let queues = bus.queues(connected, item.device)
-    if item.queue < 0 or item.queue >= queues.len() or !queues[item.queue].ready { return Err(invalid) }
+    if item.queue < 0 or item.queue >= queues.len() or !queues[item.queue].ready or phase(connected, item.device) != 15 { return Err(invalid) }
     pending += [item]
   }
   if drives.len() != features.len() { return Err(invalid) }
@@ -121,8 +121,10 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory,
         if current != 15 { return Err(invalid) }
         if !queue.ready and (!drives[index] or !balanced(queue, 0)) { return Err(invalid) }
       }
-      if !queue.ready or !bus.active(connected, index) { continue }
+      if !queue.ready { continue }
+      if current != 15 { continue }
       if ring.validate(queue, ram.ranges) is Err(_) { return Err(invalid) }
+      if !bus.active(connected, index) { continue }
       let available = bytes.unpack_le(guest.read(ram, queue.driver + 2, 2)?, 2)?
       let item = space.NotifiedQueue(device: index, queue: number)
       if available != queue.next_available and item not in pending { pending += [item] }
