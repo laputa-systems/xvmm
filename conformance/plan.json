@@ -197,7 +197,7 @@
     },
     "confinement": {
       "paths": [
-        "src/security",
+        "src/security/confine.xsh",
         "native/security"
       ],
       "needs": [
@@ -496,7 +496,8 @@
         "src/main.xsh",
         "src/snapshot/control/control.xsh",
         "tests/host/acpi.xsh",
-        "tests/host/image.xsh"
+        "tests/host/image.xsh",
+        "src/security/jail.xsh"
       ],
       "needs": [
         "host",
