@@ -222,9 +222,9 @@
   "relro true and non-executable stack true",
   "static tls true and bind now true",
   "crabc libc marker true and musl marker absent true",
-  "crabc release-d783a6435c41f0878d7556039c93f2fdb12867ba",
-  "sysroot archive 2e611be906e0bf2ad5ba00bbcbd7ed9b4cfbbb381ad96c374dcdb9af2a6bd888 2000916",
-  "libc.a f30ce1d43b1eece286dd96f7d8b52ac15221a92fd868a10fb334ddf4be7d2bae members 1719 receipts 20d88cb68d0ec28c6ac10ffae57d55e6725da1b146e5d0346a63cd336f8b11e8"
+  "crabc release-68c0a7d5c889d92267567d6aec0bfbe660ef5e1c",
+  "sysroot archive 313290822e228acd2decb339f97a7a994ba26d592451bac9305b561eda9db912 2005652",
+  "libc.a eab7a16f20d6cac49b48717127805b2d659b09cf8e6b77861a39a0d3aa2a3378 members 1729 receipts 398b722444a4ff7e30a812b0fadd3e33dbfecbf42602d9e422701723db0d935f"
  ],
  "L-X86:PROVENANCE/wrong": [
   "candidate: accepted",
