@@ -1,6 +1,10 @@
 # Snapshot publication API v1
 
-This is the preferred native XVMM snapshot contract on the private control socket. No route is enabled yet. It deliberately replaces the Firecracker pair of caller-chosen paths with a supervisor-granted slot and an explicit generation. Native load leaves the machine paused and requires a separate resume. The legacy `/snapshot/create` and `/snapshot/load` requests, their evidence and their error contracts remain distinct. Refuse unsupported replacement before touching either file. A refusal cannot earn successful publication credit.
+The private control socket implements native snapshot creation, inspection and load on Linux x86_64. Start the monitor with `--snapshot-dir PATH` to grant an existing private directory. The client selects a slot and an explicit generation. Native load leaves the machine paused and requires a separate resume. The legacy `/snapshot/create` and `/snapshot/load` requests, their evidence and their error contracts remain distinct. Refuse unsupported replacement before touching either file. A refusal cannot earn successful publication credit.
+
+The monitor pins the directory at startup with a no-follow directory open and checks its owner and mode again on each operation. It resolves single components through Linux `/proc/self/fd` on the retained descriptor. The supervisor controls the startup path and must reserve the directory for cooperating monitors, exclude other writers including legacy path clients, and ensure stable drive backings during capture. Each publisher takes an exclusive nonblocking `fs.lock` on the directory through commit or cleanup. Contention returns 409. First publication uses a no-replace rename. Replacement rechecks the current generation under the lock.
+
+Restored disks use private files unlinked before copying. The board retains only the open handles and the original read-only policy. A restored vsock uses a fresh disconnected listener named `.vsock-<random>` under the grant. Capture refuses live connections and pending packets. A snapshot directory grants no TAP interface, so native load of a machine with network interfaces returns 403. Native RAM uses the same private mapping facility as legacy restore.
 
 ## One publication point
 
@@ -24,7 +28,21 @@ The supervisor must enforce exclusive writer ownership across processes, from th
 
 GET verifies the opened file's ownership, exact extent, versions, generation, both digests and state-to-memory binding. It neither starts a VM nor promises host compatibility. Use the existing fault envelope with a stable machine-readable code for the extension. Return 400 for invalid requests, 403 for denied grants, 404 for absent reads, 409 for phase or generation conflicts, 422 for malformed or incompatible images, 501 for unsupported capabilities and 500 for host I/O failures. A failure after rename but before successful directory sync returns 500 with `publication_uncertain`. A lost response is also ambiguous. Inspect the slot before retrying. GET cannot prove durability after a failed sync or identify which caller published a generation.
 
+Native errors have exactly two string fields, `fault_message` and `code`. An absent slot returns 404. A different generation on load or an unsatisfied create precondition returns 409. Invalid requests and phase conflicts leave the monitor alive. Once a load starts, failure sends the error and ends the monitor with status 1. A failed create leaves the source paused.
+
+| HTTP | Code |
+| --- | --- |
+| 400 | `invalid_request` |
+| 403 | `denied` |
+| 404 | `absent` |
+| 409 | `conflict` |
+| 422 | `malformed` or `incompatible` |
+| 500 | `io_error` or `publication_uncertain` |
+| 501 | `unsupported` |
+
 ## On-disk version 1
+
+Both APIs share the existing `XVMMSTAT` and `block-v1` encoding. The block digest occupies 32 raw bytes, followed by 48 configuration bytes and the 20-byte guest-visible identity.
 
 The fixed 112-byte manifest uses little-endian unsigned integers. Offsets are zero based.
 
