@@ -19,7 +19,7 @@ Use the existing private Unix socket, request size limits and strict JSON decodi
 | Method and path | Complete example body | Required phase | Success |
 | --- | --- | --- | --- |
 | `PUT /xvmm/v1/snapshots/create` | `{"slot":"base","if_generation":null}` | Paused | 200 with the committed generation |
-| `PUT /xvmm/v1/snapshots/load` | `{"slot":"base","generation":"0123456789abcdef0123456789abcdef"}` | Configuring | 204, machine paused |
+| `PUT /xvmm/v1/snapshots/load` | `{"slot":"base","generation":"0123456789abcdef0123456789abcdef"}` | Configuring, with no accepted configuration write | 204, machine paused |
 | `GET /xvmm/v1/snapshots/base` | No body | Any live control phase | 200 with the verified generation |
 
 The 200 body has exactly one key, for example `{"generation":"0123456789abcdef0123456789abcdef"}`. A generation is a fresh random 128-bit value encoded as 32 lowercase hex digits. Null means create only if absent. Replacement requires the current generation. Load requires an exact generation. A generation is never authorization.
