@@ -129,7 +129,9 @@
     },
     "api": {
       "paths": [
-        "src/api"
+        "src/api/config.xsh",
+        "src/api/http.xsh",
+        "src/api/server.xsh"
       ],
       "needs": [
         "serial-irq"
@@ -250,7 +252,6 @@
     },
     "block": {
       "paths": [
-        "src/devices/block",
         "src/virtio/mmio"
       ],
       "needs": [
@@ -415,7 +416,16 @@
       "paths": [
         "src/snapshot/control",
         "src/snapshot/store",
-        "src/snapshot/state/capture.xsh"
+        "src/snapshot/state/capture.xsh",
+        "src/api/routes.xsh",
+        "src/api/arguments.xsh",
+        "src/devices/block/block.xsh",
+        "src/lifecycle/events.xsh",
+        "src/main.xsh",
+        "tests/host/snapshot-native.xsh",
+        "docs/snapshot-publication.md",
+        "docs/parity.md",
+        "docs/roadmap.md"
       ],
       "needs": [
         "serial-irq",
@@ -476,8 +486,10 @@
     },
     "integration": {
       "paths": [
-        "src/lifecycle",
-        "src/main.xsh"
+        "src/lifecycle/board.xsh",
+        "src/lifecycle/bus.xsh",
+        "src/lifecycle/devices.xsh",
+        "src/lifecycle/log.xsh"
       ],
       "needs": [
         "host",

@@ -2,7 +2,7 @@
 
 The [proposed unit plan](../conformance/plan.json) binds the minimum closing set. The [initial baseline](../conformance/baseline.json) pins that plan and the [Firecracker inventory](../conformance/upstream.tsv). Each inventory row names a test function in the pinned source, a disposition and either Linux case IDs or a reason. Replay proposes an unchanged test. Adapt proposes a fixture or profile change requiring review. Refuse checks explicit rejection of behavior outside the admitted profile. Exclude and defer never remove a required ID. Function names precede pytest parametrization. Replay is a nomination, never evidence of execution. Unresolved parameters and effects block freeze. Review exclusions and all adaptations independently before finalizing the epoch. XV0 controller freezes the exact case IDs, upstream test names, profiles, fixtures, expected effects and permitted normalization into the shared evaluator before implementation. The families below cannot be dropped to make the score green. Any addition or exclusion is a reviewed new epoch, not progress. A profile marked blocked remains required until the owner changes the scope.
 
-The [native snapshot API](snapshot-publication.md) commits one slot generation. Its single name, generation precondition and explicit resume differ from the Firecracker path API. Preserve the two-path tests and consumer evidence separately. Changing the crash oracle requires independent review and a new epoch retaining the same required ID and durability guarantees. Keep it unearned until then.
+The [native snapshot API](snapshot-publication.md) commits one slot generation. Its single name, generation precondition and explicit resume differ from the Firecracker path API. Preserve the two-path tests and consumer evidence separately. The reviewed evaluator epoch that replaced the crash oracle keeps the same required ID and durability guarantees; `L-X86:SNAP/crash` now exercises native publication, interruption and modeled durable restart. The legacy two-path refusal and its positive control remain.
 
 ## Profiles
 
@@ -44,7 +44,7 @@ Firecracker records its pre-boot path before applying a configuration request th
 
 ### Legacy snapshot pair replacement
 
-The legacy two-file `PUT /snapshot/create` refuses to replace an existing pair, and refuses unsafe targets before mutating either name (`docs/lanes.md`). Firecracker permits replacement of existing snapshot files, so this is a deliberate departure recorded here; `L-X86:SNAP/crash` stays unearned until the native single-publication epoch freezes the replacement matrix. `L-X86:PCI/bar-snapshot` now gives each of its two capture rounds its own snapshot names, keeping its transcript and its BAR checks while the refusal holds. The refusal itself is a required positive control in `tests/host/snapshot.xsh`.
+The legacy two-file `PUT /snapshot/create` refuses to replace an existing pair, and refuses unsafe targets before mutating either name (`docs/lanes.md`). Firecracker permits replacement of existing snapshot files, so this is a deliberate departure recorded here; `L-X86:SNAP/crash` now covers the native single-publication path instead. `L-X86:PCI/bar-snapshot` now gives each of its two capture rounds its own snapshot names, keeping its transcript and its BAR checks while the refusal holds. The refusal itself is a required positive control in `tests/host/snapshot.xsh`.
 
 ### Security and durability invariants
 

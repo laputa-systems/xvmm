@@ -1,7 +1,6 @@
 ##! Runs a monitor in a sandbox and records what it does.
 ##!
-##! The sandbox holds the monitor's own files, /dev/kvm and one work directory.
-##! There is no other program in it, no network and no credential.
+##! The sandbox holds the subject, its work directory and explicit grants.
 
 use probe
 
@@ -14,7 +13,7 @@ export type Subject = {name: Str, program: List[Str], binds: List[Str], modules:
 ## of its own that holds the interface tap0 and the far end of it.
 export type Allowance = {kvm: Bool = true, network: Bool = false}
 
-## A running monitor. It can write only to dir; its output and its status are kept
+## A running monitor. Its output and its status are kept
 ## next to it, where it cannot replace them. input is a descriptor of its
 ## standard input, wire one of the far end of its network and api the socket of its
 ## API.
@@ -64,7 +63,7 @@ const IDENTITY = ["app_name", "firecracker_version", "vmm_version"]
 # Where the harness keeps what it needs for a monitor in dir.
 pure own(dir: Path) -> Path { fp"{dir}.run" }
 
-proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance) -> Result[List[Str]] {
+proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowance, shared: Path?) -> Result[List[Str]] {
   let binds = collect {
     for index in range(subject.binds.len() / 2) { yield @["--ro-bind", subject.binds[2 * index], subject.binds[2 * index + 1]] }
   }
@@ -74,19 +73,20 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
     "--dev", "/dev", "--proc", "/proc",
     @(if allowance.kvm { ["--dev-bind", "/dev/kvm", "/dev/kvm"] } else { [] }),
     @(if allowance.network { ["--dev-bind", "/dev/net/tun", "/dev/net/tun"] } else { [] }),
+    @(if let grant = shared { ["--bind", grant.display(), "/shared"] } else { [] }),
     @binds, "--bind", dir.display(), "/work", "--chdir", "/work", "--setenv", "XSH_MODULE_PATH", subject.modules, "--",
     @subject.program, @words,
   ])
 }
 
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
-export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}) -> Result[Session, Error] {
-  let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance)?]
+export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}, shared: Path? = null, prefix: List[Str] = []) -> Result[Session, Error] {
+  let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance, shared)?]
   if allowance.network {
     let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]
-    return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", own(dir).display(), @[path.display() for path in far], @sandbox])
+    return launch(dir, ["/usr/bin/unshare", "-Urn", "sh", "-c", f"{NETWORK}{FAR_END}{ENDING}", own(dir).display(), @[path.display() for path in far], @prefix, @sandbox])
   }
-  enclosed(dir, sandbox)
+  enclosed(dir, [@prefix, @sandbox])
 }
 
 ## Starts a program that makes its own sandbox and has its files in dir.
@@ -191,7 +191,7 @@ export proc close(session: Session) -> Result[Unit, Error] {
 }
 
 proc connect(session: Session) -> Result[Int] {
-  let deadline = time.monotonic()? + 5000000000
+  let deadline = time.monotonic()? + 30000000000
   while time.monotonic()? < deadline {
     if session.api.exists()? { if let Ok(fd) = unix.connect_stream(session.api, 1s) { return Ok(fd) } }
     fail f"the monitor ended before it opened its API socket: {errors(session)?.trim()}" if (own(session.dir) / "status").exists()?
@@ -200,22 +200,62 @@ proc connect(session: Session) -> Result[Int] {
   fail "the API socket did not appear"
 }
 
-type Reply = {status: Int, body: Str}
+## A reply as status and body, for a caller that checks the body itself.
+export type Answer = {status: Int, body: Str}
 
-proc receive(fd: Int, deadline: Int) -> Result[Reply?] {
+## Reads one answer from an open connection, bounded in time and size.
+export proc hear(fd: Int, ms = 10000, bound = 65536) -> Result[Answer?, Error] {
+  receive(fd, time.monotonic()? + ms * 1000000, bound:)
+}
+
+## Sends a request on a fresh connection and returns its status and body.
+export proc attend(session: Session, request: Request, ms = 10000) -> Result[Answer?, Error] {
+  let fd = ask(session, Send(request))?
+  defer unix.close_fd(fd)?
+  hear(fd, ms:)
+}
+
+proc receive(fd: Int, deadline: Int, bound: Int? = null) -> Result[Answer?] {
   var data = b""
   while time.monotonic()? < deadline {
     let ready = unix.poll_fds([{fd, events: ["readable"]}], timeout: 100ms)?
     if ready.is_empty() { continue }
     let part = unix.read_fd(fd, 65536) ?? b""
     data = bytes.concat([data, part])
+    if let limit = bound { fail "oversized API reply" if data.len() > limit + 65536 }
     let text = data.decode_lossy()
     if let split = text.find("\r\n\r\n") {
       let head = text[..split].lines()
       let body = text[split + 4..]
-      let length = [line.split(":")[1].trim().parse_int()? for line in head if line.lower().starts_with("content-length:")]
-      if length.is_empty() or bytes.from_text(body).len() >= length[0] {
-        return Ok(Reply(status: head[0].split(" ")[1].parse_int()?, body:))
+      let status = head[0].split(" ")[1].parse_int()?
+      let bodyless = status == 204 or (status >= 100 and status < 200)
+      if let limit = bound {
+        let raw = data[split + 4..]
+        let values = collect {
+          for line in head {
+            if line.lower().starts_with("content-length:") {
+              let colon = line.find(":") ?? 0
+              yield line[colon + 1..].trim()
+            }
+          }
+        }
+        fail f"conflicting content-length in {head[0]}" if values.len() > 1
+        fail "body on a bodyless reply" if bodyless and !raw.is_empty()
+        if values.is_empty() {
+          fail f"missing content-length in {head[0]}" unless bodyless
+          if bodyless { return Ok(Answer(status:, body: "")) }
+        } else {
+          fail f"invalid content-length {values[0]}" unless rx"^[0-9]+$".matches(values[0])
+          let count = values[0].parse_int()?
+          fail "oversized API body" if count > limit
+          fail "oversized API body" if raw.len() > limit or raw.len() > count
+          if raw.len() == count { return Ok(Answer(status:, body: raw.decode_lossy())) }
+        }
+      } else {
+        let length = [line.split(":")[1].trim().parse_int()? for line in head if line.lower().starts_with("content-length:")]
+        if length.is_empty() or bytes.from_text(body).len() >= length[0] {
+          return Ok(Answer(status: head[0].split(" ")[1].parse_int()?, body:))
+        }
       }
     }
     return Ok(null) when part.is_empty()
@@ -243,7 +283,7 @@ pure canonical(value: Any) -> Result[Str] {
   }
 }
 
-proc describe(reply: Reply?) -> Result[Str] {
+proc describe(reply: Answer?) -> Result[Str] {
   guard let answer = reply else { return Ok("closed") }
   let body = answer.body.trim()
   if body == "" { return Ok(f"{answer.status}") }

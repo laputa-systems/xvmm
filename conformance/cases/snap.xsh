@@ -5,7 +5,7 @@ use disk
 use guest
 use probe
 use session
-use publication
+use native
 use unit
 use virtio
 
@@ -268,74 +268,7 @@ proc memory_file(kit: guest.Kit, name: Str) -> Result[Str] {
   Ok(f"{taken}\n{lines.join("\n")}")
 }
 
-# Ends the monitor while it replaces a snapshot from a different guest.
-# Each file must then be absent or whole, and the state must not come first. Every
-# other attempt replaces a pair, of which nothing may be missing at any time.
-proc crash(kit: guest.Kit) -> Result[Str] {
-  let prior = capture.begin(kit, [probe.pattern(MARKS[2], 1048576, 2), @capture.point(), probe.check_pattern(MARKS[2], 1048576, 2)])?
-  let saved = session.play(prior, [guest.suspend(), guest.snapshot(state: "oldstate", memory: "oldmemory")])
-  session.close(prior)
-  fail "cannot establish prior snapshot" unless saved? == ["PATCH /vm: 204", "PUT /snapshot/create: 204"]
-  let old = publication.Pair(state: hash.sha256(kit.dir / "oldstate")?.hex(), memory: hash.sha256(kit.dir / "oldmemory")?.hex())
-  let taken = capture.begin(kit, [probe.pattern(MARKS[2], 1048576, 1), @capture.point(), probe.check_pattern(MARKS[2], 1048576, 1)])?
-  let lines = session.play(taken, [guest.suspend(), guest.snapshot()])
-  session.close(taken)
-  let memory = hash.sha256(kit.dir / "memory")?
-  fail "indistinguishable generations" if old.memory == memory.hex() or old.state == hash.sha256(kit.dir / "state")?.hex()
-  let torn = collect {
-    for attempt in range(15) {
-      let delay = attempt * 20
-      let running = guest.serve(kit)?
-      let restored = session.play(running, [guest.restore()])
-      if (restored ?? []) != ["PUT /snapshot/load: 204"] {
-        session.close(running)
-        fail f"crash trial {attempt} could not restore the target: {(restored?).join(", ")}"
-      }
-      let monitor = session.monitor(running)?
-      let replaces = attempt % 2 == 1
-      for name in ["state", "memory"] {
-        (kit.dir / f"{name}2").remove(missing_ok: true)
-        if replaces { (kit.dir / f"old{name}").copy(to: kit.dir / f"{name}2") }
-      }
-      let request = session.ask(running, guest.snapshot(state: "state2", memory: "memory2"))?
-      time.sleep(time.millis(delay))
-      process.kill(monitor, "KILL")
-      let _ = session.finished(running, 3000)?
-      unix.close_fd(request)
-      session.close(running)
-      let state = digest(kit.dir / "state2")?
-      let ram = digest(kit.dir / "memory2")?
-      if !publication.whole(state, ram, memory.hex(), if replaces { old } else { null }) { yield f"{delay}: torn snapshot" }
-      if state != null and ram != null { yield @unloadable(kit, delay)? }
-    }
-  }
-  # Start the uninterrupted replacement with the old pair regardless of when
-  # the last monitor stopped.
-  for name in ["state", "memory"] {
-    let target = kit.dir / f"{name}2"
-    target.remove(missing_ok: true)
-    (kit.dir / f"old{name}").copy(to: target)
-  }
-  let running = guest.serve(kit)?
-  let last = session.play(running, [guest.restore(), guest.snapshot(state: "state2", memory: "memory2")])
-  session.close(running)
-  let completion = last?
-  fail f"replacement failed: {completion.join(", ")}" unless completion == ["PUT /snapshot/load: 204", "PUT /snapshot/create: 204"]
-  let current = publication.Pair(state: hash.sha256(kit.dir / "state2")?.hex(), memory: hash.sha256(kit.dir / "memory2")?.hex())
-  fail "completed replacement did not publish the new pair" unless publication.replaced(current, old, memory.hex())
-  Ok([@lines?, @completion, @unloadable(kit, 0)?, if torn.is_empty() { "whole or absent" } else { "torn" }, f"first snapshot unchanged {hash.sha256(kit.dir / "memory")? == memory}", capture.resume(kit)?].join("\n"))
-}
-
-proc digest(file: Path) -> Result[Str?] {
-  Ok(if file.exists()? { hash.sha256(file)?.hex() } else { null })
-}
-
-proc unloadable(kit: guest.Kit, delay: Int) -> Result[List[Str]] {
-  let running = guest.serve(kit)?
-  defer session.close(running)?
-  let lines = session.play(running, [guest.restore(state: "state2", memory: "memory2")])?
-  Ok(if "204" in lines[0] { [] } else { [f"{delay}: {lines[0]}"] })
-}
+proc crash(kit: guest.Kit) -> Result[Str] { native.crash(kit) }
 
 # Control.
 

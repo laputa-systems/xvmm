@@ -37,6 +37,16 @@ export type Platform = {interrupt_chips: List[Bytes], timer: Bytes, clock: Bytes
 ## A device: its model's own encoding under its id.
 export type Device = {id: Str, kind: Str, state: Bytes}
 
+## Distinguish an unknown model version from a misplaced or malformed record.
+export pure require_record(record: Device, id: Str, kind: Str) -> Result[Unit, Error] {
+  let invalid = errors.VmmError.Invalid("snapshot device record")
+  if record.id != id { return Err(invalid) }
+  if record.kind == kind { return Ok(()) }
+  let prefix = kind.split("-v")[0] + "-v"
+  if !record.kind.starts_with(prefix) or !rx"^(0|[1-9][0-9]*)$".matches(record.kind[prefix.count_chars()..]) { return Err(invalid) }
+  Err(errors.VmmError.Unsupported("snapshot device version"))
+}
+
 ## Everything but RAM.
 export type State = {machine: machine.Machine, processors: List[Processor], platform: Platform, devices: List[Device], memory_digest: Str?}
 
@@ -51,7 +61,8 @@ const EXTENDED_LEAF = 2147483649
 # Encoded-state bounds: the largest image decode admits, the longest list of
 # each kind, the scalar limits the API also enforces, and the smallest encoding
 # of one element, used to reject an impossible count before allocating it.
-const MAX_STATE_BYTES = 16777216
+## Maximum complete encoded state, including its header.
+export const MAX_STATE_BYTES = 16777216
 const MAX_PROCESSORS = machine.MAX_VCPUS
 const MAX_CHIPS = 3
 const MAX_DRIVES = 19
