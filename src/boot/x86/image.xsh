@@ -1,4 +1,4 @@
-##! Loads a vmlinux-style ELF64 executable into guest RAM.
+##! Loads a vmlinux-style ELF64 executable or a Linux bzImage into guest RAM.
 
 use contracts.errors
 use contracts.layout
@@ -10,9 +10,30 @@ const NOTE = 4
 const PVH_NOTE = 18
 const MAX_HEADERS = 64
 const MAX_NOTES = 65536
+# The Linux boot protocol's setup_header inside a bzImage and boot_params: 0x1f1.
+const SETUP_HEADER = 497
+const SETUP_HEADER_SIZE = 123
+const SETUP_SECTS = 0
+const BOOT_FLAG = 13
+const HEADER_MAGIC = 17
+const PROTOCOL_VERSION = 21
+const LOADFLAGS = 32
+const CODE32_START = 35
+const XLOADFLAGS = 69
+const INIT_SIZE = 111
+const BOOT_FLAG_MAGIC = 43605
+const HDRS_MAGIC = 1400005704
+const LOADED_HIGH = 1
+const PROTOCOL_HIGH = 512
+const PROTOCOL_64 = 524
+const XLF_KERNEL_64 = 1
+const BZIMAGE_ENTRY = 512
+# processor.write_tables identity-maps the first GiB for the 64-bit Linux entry.
+const BOOT_MAP_END = 1073741824
 
-## The entry point the image asks for.
-export type Image = {entry: Int, pvh_entry: Int? = null, end: Int}
+## The entry point the image asks for. setup is the bzImage setup_header when
+## the image is a bzImage, null for ELF.
+export type Image = {entry: Int, pvh_entry: Int? = null, end: Int, setup: Bytes? = null}
 
 type Segment = {kind: Int, offset: Int, address: Int, file_size: Int, memory_size: Int}
 
@@ -50,11 +71,17 @@ export pure pvh_entry(notes: Bytes) -> Result[Int?, Error] {
   Ok(null)
 }
 
-## Copies the loadable segments of an open image into RAM.
-export proc load(file: FsFile, ram: guest.Memory) -> Result[Image, Error] {
-  let size = file.size()?
-  let head = file.read_at(0, 64)?
-  return Err(invalid("no ELF header")) unless head.len() == 64 and head[0..7] == b"\x7fELF\x02\x01\x01"
+proc copy(file: FsFile, ram: guest.Memory, offset: Int, address: Int, size: Int) -> Result[Unit, Error] {
+  var done = 0
+  while done < size {
+    let part = file.read_at(offset + done, wire.least(size - done, 4194304))?
+    return Err(invalid("image shrank while loading")) if part.is_empty()
+    guest.write(ram, address + done, part)
+    done += part.len()
+  }
+}
+
+proc executable(file: FsFile, head: Bytes, size: Int, ram: guest.Memory) -> Result[Image, Error] {
   let table_at = bytes.unpack_le(head, 8, offset: 32)?
   let count = bytes.unpack_le(head, 2, offset: 56)?
   return Err(invalid("program headers")) unless bytes.unpack_le(head, 2, offset: 54)? == 56 and count > 0 and count <= MAX_HEADERS and table_at >= 64
@@ -68,13 +95,7 @@ export proc load(file: FsFile, ram: guest.Memory) -> Result[Image, Error] {
       return Err(invalid("segment size")) if segment.file_size > segment.memory_size
       return Err(invalid("segment below the kernel area")) if segment.address < layout.KERNEL_MIN
       let _ = guest.locate(ram.ranges, segment.address, segment.memory_size)?
-      var done = 0
-      while done < segment.file_size {
-        let part = file.read_at(segment.offset + done, wire.least(segment.file_size - done, 4194304))?
-        return Err(invalid("image shrank while loading")) if part.is_empty()
-        guest.write(ram, segment.address + done, part)
-        done += part.len()
-      }
+      copy(file, ram, segment.offset, segment.address, segment.file_size)?
       end = wire.most(end, segment.address + segment.memory_size)
     } else if segment.kind == NOTE and segment.file_size <= MAX_NOTES {
       if let address = pvh_entry(file.read_at(segment.offset, segment.file_size)?)? { pvh = address }
@@ -84,4 +105,33 @@ export proc load(file: FsFile, ram: guest.Memory) -> Result[Image, Error] {
   let entry = bytes.unpack_le(head, 8, offset: 24)?
   return Err(invalid("entry point")) if entry < 0
   Ok(Image(entry:, pvh_entry: pvh, end:))
+}
+
+proc bzimage(file: FsFile, size: Int, ram: guest.Memory) -> Result[Image, Error] {
+  let header = file.read_at(SETUP_HEADER, SETUP_HEADER_SIZE)?
+  return Err(invalid("no ELF header or bzImage setup header")) unless header.len() == SETUP_HEADER_SIZE and bytes.unpack_le(header, 2, offset: BOOT_FLAG)? == BOOT_FLAG_MAGIC and bytes.unpack_le(header, 4, offset: HEADER_MAGIC)? == HDRS_MAGIC
+  let version = bytes.unpack_le(header, 2, offset: PROTOCOL_VERSION)?
+  return Err(invalid("boot protocol")) unless version >= PROTOCOL_HIGH and bytes.unpack_le(header, 1, offset: LOADFLAGS)?.bit_and(LOADED_HIGH) != 0
+  return Err(invalid("bzImage without a 64-bit entry")) unless version >= PROTOCOL_64 and bytes.unpack_le(header, 2, offset: XLOADFLAGS)?.bit_and(XLF_KERNEL_64) != 0
+  let sectors = bytes.unpack_le(header, 1, offset: SETUP_SECTS)?
+  let counted = if sectors == 0 { 4 } else { sectors }
+  let setup_size = (counted + 1) * 512
+  return Err(invalid("truncated kernel")) unless size > setup_size + BZIMAGE_ENTRY
+  let kernel_size = size - setup_size
+  let address = bytes.unpack_le(header, 4, offset: CODE32_START)?
+  return Err(invalid("kernel below the kernel area")) if address < layout.KERNEL_MIN
+  let init_size = bytes.unpack_le(header, 4, offset: INIT_SIZE)?
+  let span = wire.most(kernel_size, init_size)
+  return Err(invalid("kernel above the boot mapping")) if address + span > BOOT_MAP_END
+  let _ = guest.locate(ram.ranges, address, span)?
+  copy(file, ram, setup_size, address, kernel_size)?
+  Ok(Image(entry: address + BZIMAGE_ENTRY, pvh_entry: null, end: address + span, setup: header))
+}
+
+## Copies the loadable segments of an open image into RAM.
+export proc load(file: FsFile, ram: guest.Memory) -> Result[Image, Error] {
+  let size = file.size()?
+  let head = file.read_at(0, 64)?
+  if head.len() == 64 and head[0..7] == b"\x7fELF\x02\x01\x01" { return executable(file, head, size, ram) }
+  bzimage(file, size, ram)
 }
