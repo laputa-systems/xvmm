@@ -27,7 +27,7 @@ proc monitor(lab: Lab, name: Str, granted = true, trace: List[Str]? = null) -> R
   var prefix: List[Str] = []
   if let options = trace {
     prefix = ["/usr/bin/strace", "-f", "-y", "-s", "0", "-v", "-o", fp"{dir}.run/trace.log".display(),
-      "-e", "trace=mknodat,openat,pwritev2,fsync,close,rename,renameat2,unlink,unlinkat,write,writev,truncate,ftruncate,bind",
+      "-e", "trace=mknodat,openat,pwrite64,pwritev2,fsync,close,rename,renameat2,unlink,unlinkat,write,writev,truncate,ftruncate,bind",
       @options, "--"]
   }
   let kit = {...lab.kit, dir}
