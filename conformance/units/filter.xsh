@@ -121,7 +121,10 @@ for {name, program} in [{name: "full grant", program: full}, {name: "no grant", 
   print f"{name} allows what every machine needs: {others(program, needed, "allowed")?}"
   print f"{name} kills forbidden calls: {others(program, forbidden, "killed")?}"
   print f"{name} kills forbidden arguments: {others(program, arguments, "killed")?}"
-  let unknown = [Named(name: f"{number}", call: Call(number:)) for number in [@[number for number in range(470, LAST)], 1000, 65536, 2147483647, 4294967295]]
+  # 0xffffffff is the syscall number strace fault injection substitutes to suppress an
+  # injected call (the kernel returns ENOSYS for it), so the crash matrix needs a
+  # filter to allow it; every other number outside the architecture is still unknown.
+  let unknown = [Named(name: f"{number}", call: Call(number:)) for number in [@[number for number in range(470, LAST)], 1000, 65536, 2147483647]]
   print f"{name} kills unknown calls: {others(program, unknown, "killed")?}"
   let foreign = [Named(name: f"{number}", call: Call(number: X32 + number)) for number in range(LAST)]
   print f"{name} kills x32 calls: {others(program, foreign, "killed")?}"
