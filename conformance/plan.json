@@ -31,7 +31,7 @@
     },
     "boot-x86": {
       "paths": [
-        "src/boot/x86"
+        "src/boot/x86/processor.xsh"
       ],
       "needs": [],
       "cases": [
@@ -129,7 +129,6 @@
     },
     "api": {
       "paths": [
-        "src/api/config.xsh",
         "src/api/http.xsh",
         "src/api/server.xsh"
       ],
@@ -414,14 +413,14 @@
     },
     "snapshot": {
       "paths": [
-        "src/snapshot/control",
+        "src/snapshot/control/models.xsh",
+        "src/snapshot/control/transports.xsh",
         "src/snapshot/store",
         "src/snapshot/state/capture.xsh",
         "src/api/routes.xsh",
         "src/api/arguments.xsh",
         "src/devices/block/block.xsh",
         "src/lifecycle/events.xsh",
-        "src/main.xsh",
         "tests/host/snapshot-native.xsh",
         "docs/snapshot-publication.md",
         "docs/parity.md",
@@ -489,7 +488,15 @@
         "src/lifecycle/board.xsh",
         "src/lifecycle/bus.xsh",
         "src/lifecycle/devices.xsh",
-        "src/lifecycle/log.xsh"
+        "src/lifecycle/log.xsh",
+        "src/boot/x86/image.xsh",
+        "src/boot/x86/load.xsh",
+        "src/boot/x86/tables.xsh",
+        "src/api/config.xsh",
+        "src/main.xsh",
+        "src/snapshot/control/control.xsh",
+        "tests/host/acpi.xsh",
+        "tests/host/image.xsh"
       ],
       "needs": [
         "host",

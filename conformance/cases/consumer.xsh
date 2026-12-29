@@ -37,7 +37,10 @@ const DURATION = rx" [0-9.]+m?s$"
 const PATIENCE = 110000
 # The root has no commands but busybox. Runs a program; if it fails or hangs, shows the ends of what its guests and
 # monitors said. All they write goes to memory, so that no disk delays them.
-const WATCHED = """busybox timeout 100 "$@"
+const WATCHED = """# XSH compiles the monitor's sources the first time a sandbox runs one, which can
+# outlast Laputa's API socket wait. Fill the prepared cache before the harness starts.
+/laputa/.out/asterinas-firecracker/bin/firecracker --version >/dev/null 2>&1
+busybox timeout 100 "$@"
 status=$?
 if [ "$status" = 0 ]; then
   [ "$0" = watched ] && exit 0
