@@ -110,10 +110,9 @@ export proc restore(original: bus.Bus, record: format.Device, ram: guest.Memory)
       if !half(queue.next_available) or !half(queue.next_used) or !half(queue.settled) or !half(queue.size) { return Err(invalid) }
       if queue.event_index != (started and accepted.bit_and(536870912) != 0) { return Err(invalid) }
       if current < 11 and queue != ring.Queue(size: ring.MAX_SIZE) { return Err(invalid) }
-      if (!started or !queue.ready) and (queue.next_available != 0 or queue.next_used != 0 or queue.settled != 0) { return Err(invalid) }
-      if !queue.ready { continue }
+      if current != 15 and (queue.next_available != 0 or queue.next_used != 0 or queue.settled != 0) { return Err(invalid) }
+      if !queue.ready or !bus.active(connected, index) { continue }
       if ring.validate(queue, ram.ranges) is Err(_) { return Err(invalid) }
-      if !bus.active(connected, index) { continue }
       let available = bytes.unpack_le(guest.read(ram, queue.driver + 2, 2)?, 2)?
       let item = space.NotifiedQueue(device: index, queue: number)
       if available != queue.next_available and item not in pending { pending += [item] }

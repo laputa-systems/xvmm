@@ -52,6 +52,8 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
   }
   ids = []
   for interface in description.interfaces {
+    let name = bytes.from_text(interface.tap)
+    if name.is_empty() or name.len() >= 16 or name.find(b"\x00") != null or name.find(b"%") != null { return Err(invalid) }
     if let mac = interface.mac { if mac.len() != 6 { return Err(invalid) } }
     if interface.id.byte_len() > http.MAX_BODY or interface.id in ids { return Err(invalid) }
     ids += [config.check_id(interface.id)?]
@@ -133,23 +135,30 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
     let original = bus.fresh([slot.model for slot in opened], description.pci)?
     let restored = transports.restore(original, records[2], ram)?
     var pending = restored.pending
-    var signal: Int? = null
+    var connected = restored.connected
+    var interrupts: List[Int] = []
     var slots: List[board.Slot] = []
     for index in range(opened.len()) {
       let slot = opened[index]
       let record = records[index + 3]
-      let activated = transports.phase(restored.connected, index) == 15
-      let queues = bus.queues(restored.connected, index)
-      let model = models.restore(slot.model, record.state, queues, ram.ranges, bus.accepted(restored.connected, index), activated)?
+      let activated = transports.phase(connected, index) == 15
+      let queues = bus.queues(connected, index)
+      var model = models.restore(slot.model, record.state, queues, ram.ranges, bus.accepted(connected, index), activated)?
       if let devices.Vsock(socket) = model {
+        # Only a guest kick may acknowledge the reset after publication.
+        let event = space.NotifiedQueue(device: index, queue: 2)
+        pending = [item for item in pending if item != event]
         if socket.event_ack {
           models.require_event(queues[2], ram, activated)?
-          signal = index
-        }
-        let event = space.NotifiedQueue(device: index, queue: 2)
-        if event in pending {
-          pending = [item for item in pending if item != event]
-          if !socket.event_ack { pending = [event, @pending] }
+          interrupts = [2]
+        } else if socket.reset_event and bus.active(connected, index) and queues[2].ready {
+          let available = bytes.unpack_le(guest.read(ram, queues[2].driver + 2, 2)?, 2)?
+          if available != queues[2].next_available {
+            let done = devices.notify(model, queues, ram, 2)?
+            model = done.model
+            connected = bus.with_queues(connected, index, done.queues)
+            interrupts = done.interrupts
+          }
         }
       }
       slots += [board.Slot(id: slot.id, model:)]
@@ -159,8 +168,7 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
       let region = ram.ranges[index]
       kvm.map_memory(vm, index, region.start, ram.map, region.offset, region.length, log_dirty: description.track_dirty_pages)?
     }
-    var connected = restored.connected
-    if let index = signal { connected = bus.interrupt(connected, vm, index, [2])? }
+    if !interrupts.is_empty() { connected = bus.interrupt(connected, vm, count - 1, interrupts)? }
     board.Board(machine: description, vm:, ram:, uart: port, keyboard: keyboard.Keyboard(), slots:, bus: connected, pending:)
   }
   if let Err(problem) = attempt {

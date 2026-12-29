@@ -120,7 +120,7 @@ export proc require_event(queue: ring.Queue, ram: guest.Memory, activated: Bool)
 export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue], ranges: List[guest.Range], accepted: Int, activated: Bool) -> Result[devices.Model, Error] {
   match model {
     devices.Block(device) => {
-      if queues[0].ready and !balanced(queues[0], 0) { return Err(errors.VmmError.Invalid("unfinished block request")) }
+      if !balanced(queues[0], 0) { return Err(errors.VmmError.Invalid("unfinished block request")) }
       let size = device.file.size()?
       if data.len() != 40 + device.config.len() + 20 or data[..8] != bytes.pack_le(size, 8)? or
         data[..data.len() - 20] != backing(device, size)? {
@@ -140,9 +140,12 @@ export proc restore(model: devices.Model, data: Bytes, queues: List[ring.Queue],
       if data.len() != 6 { return Err(errors.VmmError.Invalid("vsock snapshot")) }
       let reset = bytes.unpack_le(data, 1, offset: 4)?
       let ack = bytes.unpack_le(data, 1, offset: 5)?
-      if reset + ack > 1 or (ack == 1 and (!activated or !queues[2].ready)) { return Err(errors.VmmError.Invalid("vsock reset state")) }
+      if reset + ack > 1 or (!activated and reset + ack != 0) or (ack == 1 and !queues[2].ready) { return Err(errors.VmmError.Invalid("vsock reset state")) }
+      for queue in queues {
+        if !balanced(queue, 0) { return Err(errors.VmmError.Invalid("unfinished vsock request")) }
+      }
       let socket = {...device, next_port: bytes.unpack_le(data, 4)?, reset_event: reset == 1, event_ack: ack == 1}
-      Ok(devices.Vsock(if socket.event_ack or socket.reset_event { socket } else { vsock.transport_reset(socket) }))
+      Ok(devices.Vsock(if !activated or socket.event_ack or socket.reset_event { socket } else { vsock.transport_reset(socket) }))
     }
   }
 }
