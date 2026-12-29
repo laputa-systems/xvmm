@@ -1,6 +1,5 @@
 ##! Captures a stopped board and restores it from a pair or a pinned native image.
 
-use api.config
 use api.http
 use api.routes
 use contracts.errors
@@ -60,7 +59,7 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
     if drive.root and !ids.is_empty() { return Err(invalid) }
     if let uuid = drive.partuuid { if uuid.byte_len() > http.MAX_BODY { return Err(invalid) } }
     if drive.id.byte_len() > http.MAX_BODY or drive.id in ids { return Err(invalid) }
-    ids += [config.check_id(drive.id)?]
+    ids += [drive.id]
   }
   ids = []
   for interface in description.interfaces {
@@ -68,7 +67,7 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
     if name.is_empty() or name.len() >= 16 or name.find(b"\x00") != null or name.find(b"%") != null { return Err(invalid) }
     if let mac = interface.mac { if mac.len() != 6 { return Err(invalid) } }
     if interface.id.byte_len() > http.MAX_BODY or interface.id in ids { return Err(invalid) }
-    ids += [config.check_id(interface.id)?]
+    ids += [interface.id]
   }
   Ok(())
 }

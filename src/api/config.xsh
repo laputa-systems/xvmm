@@ -183,7 +183,6 @@ export pure with_machine(before: machine.Machine, body: MachineBody) -> Result[m
 
 ## Adds a drive, or replaces the one with its id.
 export pure with_drive(before: machine.Machine, body: DriveBody) -> Result[machine.Machine, Error] {
-  let _ = check_id(body.drive_id)?
   guard let path = location(body.path_on_host) else { return Err(errors.VmmError.Invalid("a drive needs path_on_host")) }
   var writeback = false
   if let kind = body.cache_type {
@@ -226,7 +225,6 @@ pure mac(text: Str) -> Result[Bytes] {
 
 ## Adds a network interface, or replaces the one with its id.
 export pure with_interface(before: machine.Machine, body: InterfaceBody) -> Result[machine.Machine, Error] {
-  let _ = check_id(body.iface_id)?
   let interface = machine.NetworkInterface(id: body.iface_id, tap: body.host_dev_name, mac: if let text = body.guest_mac { mac(text)? } else { null })
   let others = before.interfaces |> where .id != interface.id |> collect
   if others.len() == before.interfaces.len() { room(before) }
