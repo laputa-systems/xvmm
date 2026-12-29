@@ -124,6 +124,12 @@ pure refusal(problem: Error) -> http.Response {
   routes.refused(500, "io_error")
 }
 
+## Installs an admitted native load without resuming any processor.
+export proc restore(monitor: Monitor, dir: Path, name: Str, expected: Str) -> Result[Monitor, Error] {
+  let restored = slots.load(dir, name, expected)?
+  Ok({...monitor, board: restored, control: {...monitor.control, machine: restored.machine, phase: routes.Paused}})
+}
+
 proc snapshot(monitor: Monitor, pending: server.Pending, operation: routes.Operation) -> Result[Turned] {
   if !routes.allowed(monitor.control, operation) {
     let response = if monitor.snapshots is slots.Missing { routes.refused(403, "denied") } else { routes.refused(409, "conflict") }
@@ -134,8 +140,7 @@ proc snapshot(monitor: Monitor, pending: server.Pending, operation: routes.Opera
     let dir = slots.directory(monitor.snapshots)?
     match operation {
       routes.Restore(name, expected) => {
-        let restored = slots.load(dir, name, expected)?
-        after = {...monitor, board: restored, control: {...monitor.control, machine: restored.machine, phase: routes.Paused}}
+        after = restore(monitor, dir, name, expected)?
         http.Response(status: 204)
       }
       routes.Inspect(name) => routes.answer({generation: slots.generation(dir, name)?})

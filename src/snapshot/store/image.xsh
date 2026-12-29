@@ -61,7 +61,8 @@ export proc verify(file: FsFile) -> Result[Image, Error] {
   for index in range(state.machine.drives.len()) {
     if index + 3 >= state.devices.len() { return Err(invalid()) }
     let record = state.devices[index + 3]
-    if record.id != state.machine.drives[index].id or record.kind != models.BLOCK or record.state.len() != BLOCK_BYTES { return Err(invalid()) }
+    format.require_record(record, state.machine.drives[index].id, models.BLOCK)?
+    if record.state.len() != BLOCK_BYTES { return Err(invalid()) }
     let extent = length(record.state, 0, size - offset)?
     if memory.digest(file, extent, offset)?.hex() != record.state[8..40].hex() { return Err(invalid()) }
     offset += extent
@@ -122,7 +123,7 @@ export proc disk(image: Image, dir: Path, drive: machine.Drive, start: Int, size
     path.unlink()?
     linked = false
     copy(image.file, start, size, writer, 0)?
-    block.initialize({...drive, path}, reader ?? writer)?
+    block.initialize({...drive, path}, reader ?? writer, block.Anonymous)?
   }
   var failures: List[Error] = []
   if let Err(problem) = result { failures += [problem] }

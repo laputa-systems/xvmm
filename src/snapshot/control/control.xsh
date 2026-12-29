@@ -6,6 +6,7 @@ use api.routes
 use contracts.errors
 use contracts.layout
 use contracts.machine
+use devices.block.block
 use devices.irq.keyboard
 use devices.serial.uart
 use host.kvm
@@ -71,6 +72,11 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
 
 ## Writes both files. The board stays paused and unchanged.
 export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
+  for slot in paused.slots {
+    if let devices.Block(device) = slot.model {
+      if device.backing == block.Anonymous { return Err(errors.VmmError.Unsupported("legacy snapshot needs named drives")) }
+    }
+  }
   let saved = save(paused, memory.fingerprint(paused.ram)?)?
   pair.write(paused, files, format.encode(saved)?)?
   Ok(paused)
@@ -98,15 +104,6 @@ export proc save(paused: board.Board, digest: Str) -> Result[format.State, Error
     devices: records, memory_digest: digest))
 }
 
-pure require_record(record: format.Device, id: Str, kind: Str) -> Result[Unit, Error] {
-  let invalid = errors.VmmError.Invalid("snapshot device record")
-  if record.id != id { return Err(invalid) }
-  if record.kind == kind { return Ok(()) }
-  let prefix = kind.split("-v")[0] + "-v"
-  if !record.kind.starts_with(prefix) or !rx"^(0|[1-9][0-9]*)$".matches(record.kind[prefix.count_chars()..]) { return Err(invalid) }
-  Err(errors.VmmError.Unsupported("snapshot device version"))
-}
-
 ## Builds a paused board from both files, without reloading boot images.
 export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
   let state = pair.state(files.state)?
@@ -127,18 +124,18 @@ export pure check(state: format.State) -> Result[uart.Uart, Error] {
   let records = state.devices
   let count = device_count(description)
   if records.len() != count + 3 { return Err(invalid) }
-  require_record(records[0], "uart", "uart-v1")?
-  require_record(records[1], "keyboard", "keyboard-v1")?
+  format.require_record(records[0], "uart", "uart-v1")?
+  format.require_record(records[1], "keyboard", "keyboard-v1")?
   if !records[1].state.is_empty() { return Err(invalid) }
   let transport = if description.pci { "pci" } else { "mmio" }
-  require_record(records[2], transport, f"{transport}-v1")?
+  format.require_record(records[2], transport, f"{transport}-v1")?
   for index in range(description.drives.len()) {
-    require_record(records[3 + index], description.drives[index].id, models.BLOCK)?
+    format.require_record(records[3 + index], description.drives[index].id, models.BLOCK)?
   }
   for index in range(description.interfaces.len()) {
-    require_record(records[3 + description.drives.len() + index], description.interfaces[index].id, models.NET)?
+    format.require_record(records[3 + description.drives.len() + index], description.interfaces[index].id, models.NET)?
   }
-  if description.vsock != null { require_record(records[-1], "vsock", models.VSOCK)? }
+  if description.vsock != null { format.require_record(records[-1], "vsock", models.VSOCK)? }
   restore_serial(records[0].state)
 }
 

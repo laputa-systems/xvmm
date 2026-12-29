@@ -16,8 +16,11 @@ export const TYPE = 2
 ## How many queues the driver finds.
 export const QUEUES = 1
 
+## Only named backings can be reopened by a legacy snapshot.
+export enum Backing { Named, Anonymous }
+
 ## An open drive.
-export type Block = {drive: machine.Drive, file: FsFile, sectors: Int, config: Bytes = b"", identity: Bytes = b""}
+export type Block = {drive: machine.Drive, file: FsFile, backing: Backing, sectors: Int, config: Bytes = b"", identity: Bytes = b""}
 
 ## The device after serving its queues, and the queues whose driver wants an interrupt.
 export type Served = {device: Block, queues: List[ring.Queue], interrupts: List[Int]}
@@ -37,7 +40,7 @@ export proc open(configuration: machine.Drive) -> Result[Block, Error] {
       return Err(problem)
     }
   }
-  match initialize(configuration, file) {
+  match initialize(configuration, file, Named) {
     Ok(device) => Ok(device)
     Err(error) => {
       if let Err(cleanup) = file.close() {
@@ -69,7 +72,7 @@ pure unsigned_text(value: Int) -> Str {
 }
 
 ## Takes ownership of an authorized backing on success, including anonymous restore copies.
-export proc initialize(drive: machine.Drive, file: FsFile) -> Result[Block, Error] {
+export proc initialize(drive: machine.Drive, file: FsFile, backing: Backing) -> Result[Block, Error] {
   let sectors = file.size()? / 512
   # Firecracker's config space defaults for a regular file: 48 bytes, blk_size
   # 512, topology opt_io_size 128, wce 0, one queue and the discard limits.
@@ -84,7 +87,7 @@ export proc initialize(drive: machine.Drive, file: FsFile) -> Result[Block, Erro
   let name = bytes.from_text(f"{unsigned_text(identity.dev)}0{unsigned_text(identity.ino)}")
   let length = if name.len() < 20 { name.len() } else { 20 }
   let disk_id = bytes.concat([name[..length], bytes.zero(20 - length)?])
-  Ok(Block(drive:, file:, sectors:, config:, identity: disk_id))
+  Ok(Block(drive:, file:, backing:, sectors:, config:, identity: disk_id))
 }
 
 ## The feature bits the device offers, without VIRTIO_F_VERSION_1.

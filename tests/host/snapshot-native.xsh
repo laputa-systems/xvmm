@@ -9,9 +9,13 @@ use host.kvm
 use lifecycle.board
 use lifecycle.bus
 use lifecycle.devices
+use lifecycle.events
+use lifecycle.log
 use memory.guest
+use snapshot.control.control
 use snapshot.state.format
 use snapshot.store.image
+use snapshot.store.pair
 use snapshot.store.slots
 
 const CREATE = "/xvmm/v1/snapshots/create"
@@ -45,11 +49,11 @@ assert routes.allowed({...paused, phase: routes.Configuring}, restore)
 assert routes.allowed(paused, routes.Publish("base", null))
 assert !routes.allowed({...paused, phase: routes.Running}, routes.Publish("base", null))
 
-proc corrupt(file: FsFile, data: Bytes) -> Result[Unit] {
+proc corrupt(file: FsFile, data: Bytes, unsupported = false) -> Result[Unit] {
   file.resize(data.len())?
   file.write_at(0, data)?
   if let Err(problem) = image.verify(file) {
-    assert problem is errors.VmmError.Invalid or problem is errors.VmmError.Unsupported
+    if unsupported { assert problem is errors.VmmError.Unsupported } else { assert problem is errors.VmmError.Invalid }
     return Ok(())
   }
   fail "accepted corrupt image"
@@ -75,7 +79,7 @@ proc damaged(dir: Path, saved: image.Image) -> Result[Unit] {
   assert bytes.unpack_le(disk, 8)? == 512 and disk[8..40].hex() == hash.sha256(data[end..]).hex()
   for at in [0, 8, 12, 16, 48, 80, 112, start, end] {
     let changed = (bytes.unpack_le(data, 1, offset: at)? + 1) % 256
-    corrupt(file, change(data, at, bytes.pack_le(changed, 1)?))?
+    corrupt(file, change(data, at, bytes.pack_le(changed, 1)?), unsupported: at in [8, 12])?
   }
   for at in [32, 40] { corrupt(file, change(data, at, bytes.pack_le(9223372036854775807, 8)?))? }
   for cut in [111, start - 1, end - 1, data.len() - 1] { corrupt(file, data[..cut])? }
@@ -88,14 +92,15 @@ proc damaged(dir: Path, saved: image.Image) -> Result[Unit] {
   let record = records[3]
   let huge = change(disk, 0, bytes.pack_le(9223372036854775807, 8)?)
   (dir / "test").chmod(0o600)
+  let future = [@records[..3], {...record, kind: "block-v2", state: b""}]
   for altered in [records[..3], [@records, record], [@records[..3], {...record, id: "other"}],
-    [@records[..3], {...record, kind: "block-v2"}], [@records[..3], {...record, state: huge}]] {
+    future, [@records[..3], {...record, state: b""}], [@records[..3], {...record, state: huge}]] {
     let encoded = format.encode({...saved.state, devices: altered})?
     let bytes_out = bytes.concat([image.manifest(data[16..32], encoded, end - start, digest)?, encoded, data[start..]])
     file.resize(bytes_out.len())?
     file.write_at(0, bytes_out)?
     if let Err(problem) = slots.generation(dir, "test") {
-      assert problem is errors.VmmError.Invalid or problem is errors.VmmError.Unsupported
+      if altered == future { assert problem is errors.VmmError.Unsupported } else { assert problem is errors.VmmError.Invalid }
     } else { fail "accepted invalid drive record" }
   }
 }
@@ -106,6 +111,50 @@ proc denied(dir: Path, name: Str) -> Result[Unit] {
     return Ok(())
   }
   fail "accepted unsafe slot"
+}
+
+proc restored_copy(parent: Path, dir: Path, generation: Str, source: board.Board) -> Result[Unit] {
+  let before = events.Monitor(control: {...paused, phase: routes.Configuring}, server: null, board: null,
+    log: log.Log(id: "test", level: log.Off), console: false)
+  let loaded = events.restore(before, dir, "base", generation)?
+  guard let restored = loaded.board else { fail "missing restored board" }
+  var current = restored
+  defer board.destroy(current)
+  assert loaded.control.phase == routes.Paused
+  let original = source.machine.drives[0].path
+  let contents = original.read_bytes()?
+  let retained = hash.sha256(dir / "base")?.hex()
+  assert guest.read(restored.ram, 0, 3)? == b"new"
+  guest.write(restored.ram, 0, b"alt")?
+  assert guest.read(source.ram, 0, 3)? == b"new"
+  if let devices.Block(device) = restored.slots[0].model {
+    assert device.file.read_at(0, 512)? == contents
+    device.file.write_at(0, bytes.zero(512)?)?
+    assert device.file.read_at(0, 512)? == bytes.zero(512)?
+  } else { fail "missing restored disk" }
+  let next = slots.publish(dir, "clone", null, restored)?
+  assert slots.generation(dir, "clone")? == next
+  assert hash.sha256(dir / "base")?.hex() == retained
+  assert original.read_bytes()? == contents
+  let files = routes.SnapshotFiles(state: parent / "state", memory: parent / "memory", differential: false)
+  if let Err(problem) = control.create(restored, files) {
+    assert problem is errors.VmmError.Unsupported
+  } else { fail "legacy snapshot captured anonymous drive" }
+  assert !files.state.exists()? and !files.memory.exists()?
+  let path = parent / "replacement"
+  path.write(contents)
+  let body = json.encode({drive_id: "disk", path_on_host: path.display()})?
+  let request = http.Request(method: "PATCH", path: "/drives/disk", body: bytes.from_text(body))
+  let handled = routes.handle(loaded.control, request)?
+  if let routes.Perform(effect) = handled.decision {
+    let updated = events.perform(loaded, effect)?
+    guard let replaced = updated.board else { fail "missing replacement board" }
+    current = replaced
+  } else { fail "replacement refused" }
+  let _ = control.create(current, files)?
+  assert pair.state(files.state)?.machine.drives[0].path == path
+  assert files.memory.exists()?
+  Ok(())
 }
 
 proc publication(parent: Path) -> Result[Unit] {
@@ -160,6 +209,7 @@ proc publication(parent: Path) -> Result[Unit] {
   }
   guest.write(ram, 0, b"new")?
   let second = slots.publish(dir, "base", first, source)?
+  restored_copy(parent, dir, second, source)?
   assert first != second and image.verify(old)?.generation == first
   assert slots.publish(dir, "base", first, source) is Err(_)
   if let Err(problem) = slots.load(dir, "base", first) { assert problem is slots.Failure.Conflict } else { fail "loaded stale generation" }
