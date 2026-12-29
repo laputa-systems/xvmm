@@ -104,8 +104,7 @@ proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
       let outcome = perform(before, effect)
       let after = outcome ?? before
       let failure = match outcome { Ok(_) => null, Err(problem) => problem.message }
-      let terminal = match outcome { Ok(_) => false, Err(problem) => problem is errors.BuildFailure.Pinned }
-      let completed = routes.completed(after.control, effect, failure, terminal)?
+      let completed = routes.completed(after.control, effect, failure)?
       let answered = answer({...after, control: completed.control}, pending, completed.response, completed.ends)?
       Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
     }

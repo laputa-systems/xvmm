@@ -541,11 +541,10 @@ export proc handle(control: Control, request: http.Request) -> Result[Handled, E
 
 ## Turns the outcome of an effect into the new phase and the answer. failure
 ## is the message of the error that stopped the effect: the phase stays, the
-## answer is 400 with a fault_message. A failed load, or an effect whose
-## failure leaves the process unable to continue, also ends the monitor.
-export pure completed(control: Control, effect: Effect, failure: Str?, terminal = false) -> Result[Completed, Error] {
+## answer is 400 with a fault_message. A failed load also ends the monitor.
+export pure completed(control: Control, effect: Effect, failure: Str?) -> Result[Completed, Error] {
   if let problem = failure {
-    let ends = if terminal { true } else { match effect { Load(_) => true, else => false } }
+    let ends = match effect { Load(_) => true, else => false }
     return Ok(Completed(control: control, response: fault(problem), ends: ends))
   }
   match effect {

@@ -54,7 +54,7 @@ tempdir dir {
 }
 let control = routes.Control(id: "unit", phase: routes.Configuring, machine: machine.Machine())
 assert !routes.completed(control, routes.Start, "not started")?.ends
-assert routes.completed(control, routes.Start, "not restarted", true)?.ends
+assert routes.completed(control, routes.Load(routes.LoadFiles(state: p"state", memory: p"memory", resume: false, track_dirty_pages: false)), "not loaded")?.ends
 # A failed release keeps the first failure as source and every failed release,
 # and the combined text names them all.
 let first = errors.VmmError.Host("first")
@@ -62,9 +62,9 @@ let second = errors.VmmError.Host("second")
 let third = errors.VmmError.Host("third")
 let text = errors.combined(first, [second, third])
 assert "first" in text and "second" in text and "third" in text
-let pinned: Error = errors.BuildFailure.Pinned(text, source: first, cleanup: [second, third])
-let kept = match pinned {
-  errors.BuildFailure.Pinned {source, cleanup, ..} => f"{source.message} {cleanup.len()} {cleanup[1].message}"
+let unreleased: Error = errors.BuildFailure.Unreleased(text, source: first, cleanup: [second, third])
+let kept = match unreleased {
+  errors.BuildFailure.Unreleased {source, cleanup, ..} => f"{source.message} {cleanup.len()} {cleanup[1].message}"
   else => ""
 }
 assert kept == "first 2 third"

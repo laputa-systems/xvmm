@@ -26,8 +26,8 @@ proc monitor(lab: Lab, name: Str, granted = true, trace: List[Str]? = null) -> R
   dir.mkdir()
   var prefix: List[Str] = []
   if let options = trace {
-    prefix = ["/usr/bin/strace", "-f", "-y", "-s", "0", "-o", fp"{dir}.run/trace.log".display(),
-      "-e", "trace=mknodat,openat,pwrite64,fsync,close,rename,renameat2,unlink,unlinkat,write,writev,truncate,ftruncate,bind",
+    prefix = ["/usr/bin/strace", "-f", "-y", "-s", "0", "-v", "-o", fp"{dir}.run/trace.log".display(),
+      "-e", "trace=mknodat,openat,pwritev2,fsync,close,rename,renameat2,unlink,unlinkat,write,writev,truncate,ftruncate,bind",
       @options, "--"]
   }
   let kit = {...lab.kit, dir}
@@ -416,7 +416,7 @@ proc damage(lab: Lab, a: Image, b: Image) -> Result[Unit] {
         fault(answer(staged, load(slot, a.gen)?)?, 422, "malformed")?
         fail "failed restore did not exit 1" unless session.finished(staged, 5000)? == 1
         let log = joined(trace_file(staged).read_text()?.lines())?
-        fail "restore failed before device staging" unless [line for line in log if "pwrite64(" in line and "(deleted)" in line and line.ends_with("= 32768")].len() == 1 and
+        fail "restore failed before device staging" unless [line for line in log if "pwritev2(" in line and "(deleted)" in line and "iov_len=32768}" in line and line.ends_with("= 32768")].len() == 1 and
           [line for line in log if "bind(" in line and ".vsock-" in line and line.ends_with("= 0")].len() == 1
         clean(lab)?
       }
@@ -562,21 +562,35 @@ pure syscall(point: Boundary, slot: Str) -> Str {
   match point {
     Stage => "mknodat"
     Open => "openat"
-    Header | State | Ram(_) | Block => "pwrite64"
+    Header | State | Ram(_) | Block => "pwritev2"
     Sync | Directory => "fsync"
     Close => "close"
     Rename => rename_call(slot)
   }
 }
 
-pure write_args(point: Boundary, start: Int) -> Result[Str] {
+# The pinned runtime writes a staged extent with pwritev2: one vector whose
+# length, the offset that follows and the flag must match the boundary, and the
+# return is the bytes written.
+pure write_size(point: Boundary, start: Int) -> Result[Int] {
   match point {
-    Header => Ok(", 112, 0)")
-    State => Ok(f", {start - 112}, 112)")
-    Ram(chunk) => Ok(f", {MIB}, {start + chunk * MIB})")
-    Block => Ok(f", {DRIVE}, {start + RAM})")
+    Header => Ok(112)
+    State => Ok(start - 112)
+    Ram(_) => Ok(MIB)
+    Block => Ok(DRIVE)
     else => fail "unexpected staged write"
   }
+}
+
+pure write_args(point: Boundary, start: Int) -> Result[Str] {
+  let offset = match point {
+    Header => 0
+    State => 112
+    Ram(chunk) => start + chunk * MIB
+    Block => start + RAM
+    else => { fail "unexpected staged write" }
+  }
+  Ok(f"iov_len={write_size(point, start)?}}}], 1, {offset}, RWF_NOAPPEND)")
 }
 
 # strace counts injection occurrences per tracee. Ignore the private drive's
@@ -650,7 +664,7 @@ proc publication_trace(vm: session.Session, image: Image, injected: Call? = null
     }
     let success = match point {
       Open => line.ends_with(fd)
-      Header | State | Ram(_) | Block => line.ends_with(f"= {write_args(point, image.start)?.split(", ")[1]}")
+      Header | State | Ram(_) | Block => line.ends_with(f"= {write_size(point, image.start)?}")
       else => line.ends_with("= 0")
     }
     fail f"incomplete syscall {line}" unless success

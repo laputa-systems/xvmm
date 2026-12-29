@@ -77,14 +77,15 @@ export pure validate(queue: Queue, ram: List[guest.Range]) -> Result[Unit, Error
 export proc take(queue: Queue, ram: guest.Memory) -> Result[Taken, Error] {
   return Err(fault("queue size")) unless power_of_two(queue.size)
   let next = wrapped(queue.next_available)
-  var avail = bytes.unpack_le(guest.read(ram, shifted(queue.driver, 2)?, 2)?, 2)?
+  let avail_at = guest.locate(ram.ranges, shifted(queue.driver, 2)?, 2)?
+  var avail = ram.map.load_u16(avail_at, .Acquire)?
   var pending = (avail - next + 65536) % 65536
   if pending > queue.size { return Err(fault("more requests than the queue holds")) }
   if pending == 0 and queue.event_index {
     let event = bytes.pack_le(next, 2)?
     guest.write(ram, shifted(queue.device, 4 + 8 * queue.size)?, event)?
     ram.map.fence(.SeqCst)?
-    avail = bytes.unpack_le(guest.read(ram, shifted(queue.driver, 2)?, 2)?, 2)?
+    avail = ram.map.load_u16(avail_at, .Acquire)?
     pending = (avail - next + 65536) % 65536
     if pending > queue.size { return Err(fault("more requests than the queue holds")) }
   }
@@ -119,18 +120,15 @@ export proc take(queue: Queue, ram: guest.Memory) -> Result[Taken, Error] {
 }
 
 ## Publishes a batch of finished requests together: every used entry first,
-## then one Release fence and one write of the index. A batch with more entries
-## than the queue holds, or a head, length or entry address the used ring cannot
-## hold, fails with Guest before any entry is written. The pinned runtime has no
-## 16-bit atomic store, so the two-byte index is written by a checked SharedMap
-## copy at its two-byte aligned address after the fence; see Known limits in
-## docs/roadmap.md.
+## then one release store of the index. A batch with more entries than the queue
+## holds, or a head, length or entry address the used ring cannot hold, fails
+## with Guest before any entry is written.
 export proc finish_all(queue: Queue, ram: guest.Memory, completed: List[Completed]) -> Result[Queue, Error] {
   return Err(fault("queue size")) unless power_of_two(queue.size)
   if completed.len() > queue.size { return Err(fault("too many completions")) }
   let used = wrapped(queue.next_used)
   let index = shifted(queue.device, 2)?
-  let _ = guest.locate(ram.ranges, index, 2)?
+  let index_at = guest.locate(ram.ranges, index, 2)?
   var offset = 0
   for item in completed {
     if item.chain.head < 0 or item.chain.head >= queue.size { return Err(fault("used head outside the table")) }
@@ -146,8 +144,8 @@ export proc finish_all(queue: Queue, ram: guest.Memory, completed: List[Complete
     offset += 1
   }
   if offset > 0 {
-    ram.map.fence(.Release)?
-    guest.write(ram, index, bytes.pack_le((used + offset) % 65536, 2)?)?
+    ram.map.store_u16(index_at, (used + offset) % 65536, .Release)?
+    guest.mark(ram, index_at, 2)?
   }
   Ok({...queue, next_used: (used + offset) % 65536})
 }

@@ -55,17 +55,15 @@ pure root_argument(drive: machine.Drive) -> Str {
 ## guest RAM is registered (opening devices, creating the VM, building the bus,
 ## loading the image, adding processors and configuring them) run first; on
 ## their failure every opened device, the RAM mapping and the VM are released
-## before the error returns. Registering guest memory is the last step: the
-## pinned runtime then keeps a registered mapping until the process ends, so a
-## failure after the first registration is errors.BuildFailure.Pinned and the
-## monitor must end instead of retrying. A failure whose release steps also fail
-## is errors.BuildFailure.Unreleased or Pinned with every release error kept.
+## before the error returns. Registering guest memory is the last step; its
+## slots belong to the VM, so destroying the VM releases the pin that keeps the
+## RAM mapping from closing. A failure whose release steps also fail is
+## errors.BuildFailure.Unreleased with every release error kept.
 export proc build(description: machine.Machine) -> Result[Board, Error] {
   let ram = guest.allocate(RAM_DIRECTORY, description.memory)?
   let opening = devices.open_all(description)
   let slots = [Slot(id: item.id, model: item.model) for item in opening.opened]
   var vm: kvm.Vm? = null
-  var registered = false
   let attempt = try {
     if let problem = opening.failure { Err(problem)? }
     var created = kvm.create()?
@@ -81,7 +79,6 @@ export proc build(description: machine.Machine) -> Result[Board, Error] {
       let range = ram.ranges[index]
       # KVM_SET_USER_MEMORY_REGION registers the slot or fails without changing it.
       kvm.map_memory(created, index, range.start, ram.map, range.offset, range.length, log_dirty: description.track_dirty_pages)?
-      registered = true
     }
     Board(machine: description, vm: created, ram:, uart: uart.Uart(), keyboard: keyboard.Keyboard(), slots:, bus: connected)
   }
@@ -93,10 +90,9 @@ export proc build(description: machine.Machine) -> Result[Board, Error] {
     for slot in slots {
       if let Err(failure) = devices.close(slot.model) { cleanup += [failure] }
     }
-    # Releases both mappings when no guest-memory registration pinned the RAM one.
+    # The VM destruction above released the slots that pinned the RAM mapping.
     if let Err(failure) = guest.release(ram) { cleanup += [failure] }
     let message = errors.combined(problem, cleanup)
-    if registered { return Err(errors.BuildFailure.Pinned(message, source: problem, cleanup:), cause: problem) }
     if !cleanup.is_empty() { return Err(errors.BuildFailure.Unreleased(message, source: problem, cleanup:), cause: problem) }
     return Err(problem)
   }

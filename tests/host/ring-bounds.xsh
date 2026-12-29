@@ -39,4 +39,18 @@ tempdir dir {
   assert ring.finish_all({...queue, next_used: 0}, memory, [])?.next_used == 0
   assert guest.read(memory, 512, 132)? == before
 }
+# A used ring that starts at the last word of a page puts the index on one page
+# and the first entry on the next; the atomic index store still marks its page
+# dirty, so a differential snapshot keeps the publication.
+tempdir dir {
+  let memory = guest.allocate(dir, 8192)?
+  defer guest.release(memory)?
+  let _ = guest.take_dirty(memory)?
+  let chain = ring.Chain(head: 0, buffers: [ring.Buffer(address: 1024, length: 16, writable: true)], terminated: true)
+  let queue = ring.Queue(size: 16, descriptors: 0, driver: 256, device: 4092, ready: true)
+  let done = ring.finish_all(queue, memory, [ring.Completed(chain: chain, written: 5)])?
+  assert done.next_used == 1
+  let dirty = guest.take_dirty(memory)?
+  assert dirty == [0, 1]
+}
 print "available and used ring boundary controls passed"

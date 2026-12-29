@@ -142,7 +142,8 @@ proc capacity() {
 }
 
 # Linux x86-64 only. Kill this disposable process on pread64, pwrite64,
-# fsync or fdatasync, including calls whose results the backend discards.
+# pwritev2, fsync or fdatasync, including calls whose results the backend
+# discards.
 proc forbid_backend_io() {
   let host = system.uname()?
   assert host.sysname == "Linux" and host.machine == "x86_64"
@@ -150,7 +151,7 @@ proc forbid_backend_io() {
   let kill = b"\x06\x00\x00\x00\x00\x00\x00\x80"
   let allow = b"\x06\x00\x00\x00\x00\x00\xff\x7f"
   let checks = collect {
-    for number in [17, 18, 74, 75] {
+    for number in [17, 18, 74, 75, 328] {
       yield b"\x15\x00\x00\x01"
       yield bytes.pack_le(number, 4)?
       yield kill
