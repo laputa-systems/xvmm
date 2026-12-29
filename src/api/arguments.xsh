@@ -6,12 +6,13 @@ use contracts.errors
 ## The default API socket.
 export const SOCKET = p"/run/firecracker.socket"
 
-const VALUED = ["--api-sock", "--id", "--config-file", "--log-path", "--level", "--http-api-max-payload-size"]
+const VALUED = ["--api-sock", "--snapshot-dir", "--id", "--config-file", "--log-path", "--level", "--http-api-max-payload-size"]
 
 ## What the operator asked for. payload is the largest request body, which
 ## --http-api-max-payload-size sets. message is text to print instead of starting.
 export type Options = {
   socket: Path? = SOCKET,
+  snapshots: Path? = null,
   id: Str = "anonymous-instance",
   configuration: Path? = null,
   pci: Bool = false,
@@ -45,6 +46,10 @@ export pure parse(words: List[Str]) -> Result[Options, Error] {
       at += 1
       match word {
         "--api-sock" => { options = {...options, socket: fp"{value}"} }
+        "--snapshot-dir" => {
+          if options.snapshots != null or value.is_empty() { return Err(errors.VmmError.Invalid("snapshot directory")) }
+          options = {...options, snapshots: fp"{value}"}
+        }
         "--id" => { options = {...options, id: value} }
         "--config-file" => { options = {...options, configuration: fp"{value}"} }
         "--log-path" => { options = {...options, log: fp"{value}"} }

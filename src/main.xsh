@@ -10,6 +10,7 @@ use lifecycle.board
 use lifecycle.events
 use lifecycle.log
 use security.confine
+use snapshot.store.slots
 
 const FAILED = 1
 const BAD_ID = 134
@@ -115,7 +116,8 @@ if let Err(problem) = confine.enter(grant(monitor)) {
   eprint f"xvmm: {errors.combined(problem, cleanup)}"
   exit FAILED
 }
-match events.serve_events(monitor) {
+let snapshots = slots.acquire(options.snapshots)
+match events.serve_events({...monitor, snapshots}) {
   Ok(status) => { exit status }
   Err(problem) => {
     eprint f"xvmm: {problem.message}"

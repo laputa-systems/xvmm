@@ -1,4 +1,4 @@
-##! Creates and loads legacy snapshots of a stopped board.
+##! Captures a stopped board and restores it from a pair or a pinned native image.
 
 use api.config
 use api.http
@@ -17,6 +17,7 @@ use snapshot.control.models
 use snapshot.control.transports
 use snapshot.state.capture
 use snapshot.state.format
+use snapshot.store.image
 use snapshot.store.memory
 use snapshot.store.pair
 use virtio.pci.space
@@ -70,6 +71,13 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
 
 ## Writes both files. The board stays paused and unchanged.
 export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
+  let saved = save(paused, memory.fingerprint(paused.ram)?)?
+  pair.write(paused, files, format.encode(saved)?)?
+  Ok(paused)
+}
+
+## Both storage formats bind the same device encodings to the full RAM digest.
+export proc save(paused: board.Board, digest: Str) -> Result[format.State, Error] {
   validate(paused.machine)?
   let transport = transports.save(paused.bus, paused.pending)?
   let original = bus.fresh([slot.model for slot in paused.slots], paused.machine.pci)?
@@ -86,10 +94,8 @@ export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[b
     }
     records += [format.Device(id: slot.id, kind: models.kind(slot.model), state: models.encode(slot.model)?)]
   }
-  let saved = format.State(machine: paused.machine, processors: capture.processors(paused.vm)?, platform: capture.platform(paused.vm)?,
-    devices: records, memory_digest: memory.fingerprint(paused.ram)?)
-  pair.write(paused, files, format.encode(saved)?)?
-  Ok(paused)
+  Ok(format.State(machine: paused.machine, processors: capture.processors(paused.vm)?, platform: capture.platform(paused.vm)?,
+    devices: records, memory_digest: digest))
 }
 
 pure require_record(record: format.Device, id: Str, kind: Str) -> Result[Unit, Error] {
@@ -104,8 +110,16 @@ pure require_record(record: format.Device, id: Str, kind: Str) -> Result[Unit, E
 ## Builds a paused board from both files, without reloading boot images.
 export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
   let state = pair.state(files.state)?
+  restore(Legacy({...state, machine: {...state.machine, track_dirty_pages: files.track_dirty_pages}}, files.memory))
+}
+
+## Memory and storage grants for the two distinct publication contracts.
+export enum Source { Legacy(format.State, Path), Embedded(image.Image, Path) }
+
+## Validates record order and versions without opening a VM or device.
+export pure check(state: format.State) -> Result[uart.Uart, Error] {
   format.require_layout(state)?
-  let description = {...state.machine, track_dirty_pages: files.track_dirty_pages}
+  let description = state.machine
   validate(description)?
   let invalid = errors.VmmError.Invalid("snapshot device records")
   guard let digest = state.memory_digest else { return Err(errors.VmmError.Invalid("missing memory digest")) }
@@ -125,19 +139,52 @@ export proc load(files: routes.LoadFiles) -> Result[board.Board, Error] {
     require_record(records[3 + description.drives.len() + index], description.interfaces[index].id, models.NET)?
   }
   if description.vsock != null { require_record(records[-1], "vsock", models.VSOCK)? }
-  let port = restore_serial(records[0].state)?
+  restore_serial(records[0].state)
+}
+
+## Host compatibility precedes private RAM allocation and device acquisition.
+export proc restore(source: Source) -> Result[board.Board, Error] {
+  let state = match source { Legacy(saved, _) => saved, Embedded(saved, _) => saved.state }
+  let port = check(state)?
+  let records = state.devices
+  var description = state.machine
+  let count = device_count(description)
+  guard let digest = state.memory_digest else { return Err(errors.VmmError.Invalid("missing memory digest")) }
   var vm = kvm.create()?
   var held: guest.Memory? = null
   var opened: List[devices.Opened] = []
   let attempt = try {
     for _ in range(description.vcpus) { vm = kvm.add_vcpu(vm)? }
     capture.require_compatible(vm, state)?
-    memory.verify(files.memory, description.memory, digest)?
-    let ram = memory.restore(p"/dev/shm", files.memory, description.memory)?
+    let ram = match source {
+      Legacy(_, path) => {
+        memory.verify(path, description.memory, digest)?
+        memory.restore(p"/dev/shm", path, description.memory)?
+      }
+      Embedded(saved, _) => memory.private_copy(p"/dev/shm", saved.file, description.memory, saved.start)?
+    }
     held = ram
     if memory.fingerprint(ram)? != digest { Err(errors.VmmError.Invalid("changed snapshot memory"))? }
-    let opening = devices.open_all(description)
-    opened = opening.opened
+    let opening = match source {
+      Legacy(_, _) => devices.open_all(description)
+      Embedded(saved, dir) => {
+        var copies: List[machine.Drive] = []
+        var offset = saved.start + description.memory
+        for index in range(description.drives.len()) {
+          let size = bytes.unpack_le(records[index + 3].state, 8)?
+          let device = image.disk(saved, dir, description.drives[index], offset, size)?
+          opened += [devices.Opened(id: device.drive.id, model: devices.Block(device))]
+          copies += [device.drive]
+          offset += size
+        }
+        description = {...description, drives: copies}
+        if let socket = description.vsock {
+          description = {...description, vsock: {...socket, path: dir / f".vsock-{random.secure_bytes(16)?.hex()}"}}
+        }
+        devices.open_all({...description, drives: []})
+      }
+    }
+    opened += opening.opened
     if let problem = opening.failure { Err(problem)? }
     let original = bus.fresh([slot.model for slot in opened], description.pci)?
     let restored = transports.restore(original, records[2], ram, [is_drive(slot.model) for slot in opened])?

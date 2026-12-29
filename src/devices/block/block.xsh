@@ -68,7 +68,8 @@ pure unsigned_text(value: Int) -> Str {
   if high > 0 { f"{high}{digits9(rest)}{digits9(low % 1000000000)}" } else if rest > 0 { f"{rest}{digits9(low % 1000000000)}" } else { f"{low % 1000000000}" }
 }
 
-proc initialize(drive: machine.Drive, file: FsFile) -> Result[Block, Error] {
+## Takes ownership of an authorized backing on success, including anonymous restore copies.
+export proc initialize(drive: machine.Drive, file: FsFile) -> Result[Block, Error] {
   let sectors = file.size()? / 512
   # Firecracker's config space defaults for a regular file: 48 bytes, blk_size
   # 512, topology opt_io_size 128, wce 0, one queue and the discard limits.

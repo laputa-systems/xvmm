@@ -28,7 +28,7 @@ proc read(path: Path, limit: Int) -> Result[Bytes, Error] {
 
 ## Reads at most the state format's 16 MiB budget.
 export proc state(path: Path) -> Result[format.State, Error] {
-  format.decode(read(path, 16777216)?)
+  format.decode(read(path, format.MAX_STATE_BYTES)?)
 }
 
 proc merge(bitmap: SharedMap, start: Int, bits: Bytes, length: Int) -> Result[Unit, Error] {

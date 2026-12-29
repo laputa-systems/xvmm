@@ -47,6 +47,57 @@ export enum Effect {
 ## The answer, or the work that comes before it.
 export enum Decision { Reply(http.Response), Perform(Effect) }
 
+## Native operations complete with a generation or an extension fault.
+export enum Operation { Inspect(Str), Publish(Str, Str?), Restore(Str, Str) }
+
+type PublishBody = {slot: Str, if_generation: Str?}
+type RestoreBody = {slot: Str, generation: Str}
+
+## The extension never exposes host paths in error messages.
+export pure refused(status: Int, code: Str) -> http.Response {
+  let response = answer({fault_message: code, code})
+  {...response, status}
+}
+
+## Dispatches the native namespace before the Firecracker route table.
+export pure snapshot(request: http.Request) -> Result[Operation?, Error] {
+  if request.path != "/xvmm/v1/snapshots" and !request.path.starts_with("/xvmm/v1/snapshots/") { return Ok(null) }
+  let invalid = errors.VmmError.Invalid("snapshot request")
+  let parts = request.path.split("/")
+  if parts.len() != 5 { return Err(invalid) }
+  let name = parts[4]
+  if request.method == "GET" and request.body.is_empty() {
+    if !valid_slot(name) { return Err(invalid) }
+    return Ok(Inspect(name))
+  }
+  if request.method != "PUT" { return Err(invalid) }
+  let value = json.decode(request.body.utf8()?)?
+  if name == "create" {
+    let body = value.require_exact(PublishBody)?
+    if !valid_slot(body.slot) or value.require(Map[Any])?.keys().len() != 2 { return Err(invalid) }
+    if let prior = body.if_generation { if !valid_generation(prior) { return Err(invalid) } }
+    return Ok(Publish(body.slot, body.if_generation))
+  }
+  if name != "load" { return Err(invalid) }
+  let body = value.require_exact(RestoreBody)?
+  if !valid_slot(body.slot) or !valid_generation(body.generation) { return Err(invalid) }
+  Ok(Restore(body.slot, body.generation))
+}
+
+## One component, disjoint from staging names.
+export pure valid_slot(name: Str) -> Bool { rx"^[a-z0-9][a-z0-9_-]{0,63}$".matches(name) }
+
+pure valid_generation(value: Str) -> Bool { rx"^[0-9a-f]{32}$".matches(value) }
+
+## A rejected phase transition never starts a load.
+export pure allowed(control: Control, operation: Operation) -> Bool {
+  match operation {
+    Inspect(_) => true
+    Publish(_, _) => control.phase == Paused
+    Restore(_, _) => control.phase == Configuring and !control.configured
+  }
+}
+
 ## The control state after a request and what to do now.
 export type Handled = {control: Control, decision: Decision}
 
@@ -187,7 +238,8 @@ pure bad(message: Str) -> Result[Handled, Error] { Err(errors.VmmError.Invalid(m
 pure no(message: Str) -> Result[Handled, Error] { Err(errors.VmmError.Unsupported(message)) }
 pure wrong(message: Str) -> Result[Handled, Error] { Err(errors.VmmError.State(message)) }
 
-pure answer(value: Any) -> http.Response {
+## Encodes a successful API response.
+export pure answer(value: Any) -> http.Response {
   match json.encode(value) {
     Ok(text) => http.Response(status: 200, body: bytes.from_text(text))
     Err(_) => fault("the answer could not be encoded")

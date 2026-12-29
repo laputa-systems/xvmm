@@ -159,11 +159,12 @@ export proc write_differential(ram: guest.Memory, path: Path, pages: List[Int]) 
   publish(path, Ram(ram, pages))
 }
 
-stream file_chunks(file: FsFile, size: Int) -> Stream[Bytes] {
+## Bounded positioned reads from one extent of a pinned file.
+export stream file_chunks(file: FsFile, size: Int, start = 0) -> Stream[Bytes] {
   var offset = 0
   while offset < size {
     let length = if size - offset < CHUNK { size - offset } else { CHUNK }
-    let data = file.read_at(offset, length)?
+    let data = file.read_at(start + offset, length)?
     if data.len() != length { Err(errors.VmmError.Invalid("short snapshot input"))? }
     yield data
     offset += length
@@ -171,11 +172,12 @@ stream file_chunks(file: FsFile, size: Int) -> Stream[Bytes] {
 }
 
 ## Hashes the specified extent of the opened image.
-export proc digest(file: FsFile, size: Int) -> Result[Digest, Error] {
-  hash.digest_stream(file_chunks(file, size), "sha256")
+export proc digest(file: FsFile, size: Int, start = 0) -> Result[Digest, Error] {
+  hash.digest_stream(file_chunks(file, size, start), "sha256")
 }
 
-stream contents(ram: guest.Memory) -> Stream[Bytes] {
+## Full backing in ascending file offset order.
+export stream contents(ram: guest.Memory) -> Stream[Bytes] {
   var offset = 0
   while offset < ram.size {
     let length = if ram.size - offset < CHUNK { ram.size - offset } else { CHUNK }
@@ -189,9 +191,9 @@ export proc fingerprint(ram: guest.Memory) -> Result[Str, Error] {
   Ok(hash.digest_stream(contents(ram), "sha256")?.hex())
 }
 
-proc copy_into(file: FsFile, ram: guest.Memory) -> Result[Unit, Error] {
+proc copy_into(file: FsFile, ram: guest.Memory, start: Int) -> Result[Unit, Error] {
   var offset = 0
-  for data in file_chunks(file, ram.size) {
+  for data in file_chunks(file, ram.size, start) {
     ram.map.write_at(offset, data)?
     offset += data.len()
   }
@@ -237,8 +239,12 @@ proc mapping(dir: Path, length: Int) -> Result[SharedMap, Error] {
   mapped
 }
 
-proc private_copy(dir: Path, file: FsFile, size: Int) -> Result[guest.Memory, Error] {
-  if file.size()? != size { return Err(errors.VmmError.Invalid("snapshot memory size")) }
+## Copies a checked extent into anonymous writable RAM with a fresh dirty map.
+export proc private_copy(dir: Path, file: FsFile, size: Int, start = 0) -> Result[guest.Memory, Error] {
+  let extent = file.size()?
+  if size <= 0 or start < 0 or start > extent or size > extent - start or (start == 0 and size != extent) {
+    return Err(errors.VmmError.Invalid("snapshot memory size"))
+  }
   let backing = mapping(dir, size)?
   let length = ((size - 1) / (PAGE * 8 * PAGE) + 1) * PAGE
   let dirty = match mapping(dir, length) {
@@ -249,7 +255,7 @@ proc private_copy(dir: Path, file: FsFile, size: Int) -> Result[guest.Memory, Er
     }
   }
   let ram = guest.Memory(map: backing, size:, ranges: guest.ranges(size), dirty:)
-  if let Err(problem) = copy_into(file, ram) {
+  if let Err(problem) = copy_into(file, ram, start) {
     if let Err(cleanup) = guest.release(ram) { return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem) }
     return Err(problem)
   }

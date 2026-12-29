@@ -13,13 +13,14 @@ use lifecycle.bus
 use lifecycle.devices
 use lifecycle.log
 use snapshot.control.control
+use snapshot.store.slots
 
 const CONSOLE = 0
 const REBOOTED = 0
 const FAILED = 1
 
 ## The monitor between two events.
-export type Monitor = {control: routes.Control, server: server.Server?, board: board.Board?, log: log.Log, console: Bool}
+export type Monitor = {control: routes.Control, server: server.Server?, board: board.Board?, log: log.Log, console: Bool, snapshots: slots.Grant = slots.Missing}
 
 type Wait = {fd: Int, events: List[Str]}
 
@@ -91,6 +92,10 @@ proc api_ready(monitor: Monitor, api: server.Server, entry: Wait) -> Result[Turn
 }
 
 proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
+  guard let native = routes.snapshot(pending.request) else {
+    return Ok(same(answer(monitor, pending, routes.refused(400, "invalid_request"))?))
+  }
+  if let operation = native { return snapshot(monitor, pending, operation) }
   let handled = routes.handle(monitor.control, pending.request)?
   let before = {...monitor, control: handled.control}
   match handled.decision {
@@ -105,6 +110,55 @@ proc serve(monitor: Monitor, pending: server.Pending) -> Result[Turned] {
       Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
     }
   }
+}
+
+pure refusal(problem: Error) -> http.Response {
+  let number = problem.errno ?? 0
+  if problem is slots.Failure.Uncertain { return routes.refused(500, "publication_uncertain") }
+  if problem is slots.Failure.Denied or number in [1, 13, 40] { return routes.refused(403, "denied") }
+  if problem is slots.Failure.Absent { return routes.refused(404, "absent") }
+  if problem is slots.Failure.Conflict or number == 17 { return routes.refused(409, "conflict") }
+  if problem is slots.Failure.Unavailable or number in [37, 38, 95] { return routes.refused(501, "unsupported") }
+  if problem is errors.VmmError.Unsupported { return routes.refused(422, "incompatible") }
+  if problem is errors.VmmError.Invalid { return routes.refused(422, "malformed") }
+  routes.refused(500, "io_error")
+}
+
+proc snapshot(monitor: Monitor, pending: server.Pending, operation: routes.Operation) -> Result[Turned] {
+  if !routes.allowed(monitor.control, operation) {
+    let response = if monitor.snapshots is slots.Missing { routes.refused(403, "denied") } else { routes.refused(409, "conflict") }
+    return Ok(same(answer(monitor, pending, response)?))
+  }
+  var after = monitor
+  let result = try {
+    let dir = slots.directory(monitor.snapshots)?
+    match operation {
+      routes.Restore(name, expected) => {
+        let restored = slots.load(dir, name, expected)?
+        after = {...monitor, board: restored, control: {...monitor.control, machine: restored.machine, phase: routes.Paused}}
+        http.Response(status: 204)
+      }
+      routes.Inspect(name) => routes.answer({generation: slots.generation(dir, name)?})
+      routes.Publish(name, prior) => {
+        guard let source = monitor.board else { return Err(errors.VmmError.State("missing paused board")) }
+        routes.answer({generation: slots.publish(dir, name, prior, source)?})
+      }
+    }
+  }
+  if let Err(problem) = result {
+    let terminal = operation is routes.Restore(_, _)
+    let response = refusal(problem)
+    let answered = answer(monitor, pending, response, terminal)?
+    return Ok(Turned(monitor: answered, status: if terminal { FAILED } else { null }))
+  }
+  let answered = answer(after, pending, result?)
+  if let Err(problem) = answered {
+    if operation is routes.Restore(_, _) {
+      if let restored = after.board { board.destroy(restored)? }
+    }
+    return Err(problem)
+  }
+  Ok(same(answered?))
 }
 
 proc answer(monitor: Monitor, pending: server.Pending, response: http.Response, terminal = false) -> Result[Monitor] {
@@ -203,6 +257,9 @@ proc close(monitor: Monitor) {
   var cleanup: List[Error] = []
   if let machine = monitor.board {
     if let Err(problem) = board.destroy(machine) { cleanup += [problem] }
+  }
+  if let slots.Directory(fd) = monitor.snapshots {
+    if let Err(problem) = unix.close_fd(fd) { cleanup += [problem] }
   }
   if let api = monitor.server {
     if let Err(problem) = server.close(api) { cleanup += [problem] }
