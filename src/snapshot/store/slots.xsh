@@ -42,7 +42,7 @@ export proc directory(grant: Grant) -> Result[Path, Error] {
   }
   let info = unix.fd_stat(fd)?
   if info.kind != "dir" or info.uid != applet.current_euid() or info.mode.bit_and(0o7777) != 0o700 { return Err(denied) }
-  let dir = fp"/proc/self/fd/{fd}"
+  let dir = control.PROCESS_FDS / f"{fd}"
   let unsupported = Failure.Unavailable("descriptor-relative snapshot access")
   guard let current = fs.stat(dir, follow_symlinks: true) else { return Err(unsupported) }
   if current.dev != info.dev or current.ino != info.ino { return Err(unsupported) }

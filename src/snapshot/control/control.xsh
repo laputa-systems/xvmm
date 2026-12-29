@@ -23,6 +23,9 @@ use snapshot.store.memory
 use snapshot.store.pair
 use virtio.pci.space
 
+## Paths rooted here depend on the current monitor's descriptor table.
+export const PROCESS_FDS = p"/proc/self/fd"
+
 pure serial(port: uart.Uart) -> Result[Bytes, Error] {
   Ok(bytes.concat([bytes.from_ints([port.interrupt_enable, port.line_control, port.modem_control, port.scratch,
     if port.transmit_pending { 1 } else { 0 }])?, bytes.pack_le(port.divisor, 2)?, port.input]))
@@ -72,6 +75,9 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
 
 ## Writes both files. The board stays paused and unchanged.
 export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
+  if let socket = paused.machine.vsock {
+    if socket.path.starts_with(PROCESS_FDS) { return Err(errors.VmmError.Unsupported("legacy snapshot needs a persistent vsock path")) }
+  }
   for slot in paused.slots {
     if let devices.Block(device) = slot.model {
       if device.backing == block.Anonymous { return Err(errors.VmmError.Unsupported("legacy snapshot needs named drives")) }

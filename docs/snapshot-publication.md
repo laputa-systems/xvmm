@@ -71,7 +71,7 @@ Each machine drive must match exactly one device record by ID. The `block-v1` re
 4. Replace the slot with a single atomic rename. Sync its parent directory before reporting success. Never attempt to roll back a published name on a sync error. The source VM remains paused.
 5. On load verify both digests, the generation, layout, host compatibility and device bounds before allowing any guest execution. Stage a fresh board with independent writable RAM. Reopen resources only under current grants. Invalid requests and phase conflicts leave the monitor alive. If an admitted load fails, destroy any staged board, deliver the error and exit with status 1. On success transfer ownership once. Require a separate resume request.
 
-Native creation can capture anonymous restored drives through their open descriptors. Legacy creation returns Unsupported before writing either file while any drive has anonymous backing. Replace each such drive with a named backing using `PATCH /drives/{id}` before creating a legacy pair.
+Native creation can capture anonymous restored drives through their open descriptors and republish a restored vsock. Legacy creation returns Unsupported before writing either file while any drive has anonymous backing or the vsock listener uses a process-local path under `/proc/self/fd`. Replace each anonymous drive with a named backing using `PATCH /drives/{id}` before creating a legacy pair. A natively restored vsock still requires native publication because another monitor cannot reuse the directory descriptor in its listener path.
 
 ## Independent acceptance
 

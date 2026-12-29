@@ -5,6 +5,7 @@ use contracts.machine
 use devices.block.block
 use devices.irq.keyboard
 use devices.serial.uart
+use devices.vsock.vsock
 use host.kvm
 use lifecycle.board
 use lifecycle.bus
@@ -157,6 +158,33 @@ proc restored_copy(parent: Path, dir: Path, generation: Str, source: board.Board
   Ok(())
 }
 
+proc listener_capture(parent: Path, dir: Path, source: board.Board) -> Result[Unit] {
+  let path = fp"{env.get("HOME")?}/.s/vsock-{random.secure_bytes(8)?.hex()}"
+  path.parent().mkdir(parents: true)
+  let settings = machine.Vsock(guest_cid: 10, path:)
+  let listener = vsock.open(settings)?
+  defer vsock.close(listener)
+  let model = devices.Vsock(listener)
+  let named = {...source, machine: {...source.machine, drives: [], vsock: settings},
+    slots: [board.Slot(id: "vsock", model:)], bus: bus.fresh([model], false)?}
+  let generation = slots.publish(dir, "socket", null, named)?
+  let restored = slots.load(dir, "socket", generation)?
+  defer board.destroy(restored)
+  assert restored.machine.drives.is_empty()
+  guard let socket = restored.machine.vsock else { fail "missing restored listener" }
+  assert socket.path != path and socket.path.exists()?
+  let files = routes.SnapshotFiles(state: parent / "socket-state", memory: parent / "socket-ram", differential: false)
+  if let Err(problem) = control.create(restored, files) {
+    assert problem is errors.VmmError.Unsupported
+  } else { fail "legacy snapshot captured a process-local listener" }
+  assert !files.state.exists()? and !files.memory.exists()?
+  let next = slots.publish(dir, "socket-copy", null, restored)?
+  assert slots.generation(dir, "socket-copy")? == next
+  let _ = control.create(named, files)?
+  assert pair.state(files.state)?.machine.vsock == settings
+  Ok(())
+}
+
 proc publication(parent: Path) -> Result[Unit] {
   let folder = parent / "slots"
   folder.mkdir()
@@ -172,8 +200,9 @@ proc publication(parent: Path) -> Result[Unit] {
   folder.mkdir()
   assert slots.directory(slots.Missing) is Err(_)
   assert !slots.owned(applet.current_euid() + 1, 0o600, 1)
-  let vm = kvm.add_vcpu(kvm.create()?)?
+  var vm = kvm.create()?
   defer kvm.destroy(vm)
+  vm = kvm.add_vcpu(vm)?
   kvm.set_cpuid(vm.vcpus[0], kvm.supported_cpuid(vm)?)?
   let ram = guest.allocate(parent, machine.MEBIBYTE)?
   defer guest.release(ram)
@@ -210,6 +239,7 @@ proc publication(parent: Path) -> Result[Unit] {
   guest.write(ram, 0, b"new")?
   let second = slots.publish(dir, "base", first, source)?
   restored_copy(parent, dir, second, source)?
+  listener_capture(parent, dir, source)?
   assert first != second and image.verify(old)?.generation == first
   assert slots.publish(dir, "base", first, source) is Err(_)
   if let Err(problem) = slots.load(dir, "base", first) { assert problem is slots.Failure.Conflict } else { fail "loaded stale generation" }
