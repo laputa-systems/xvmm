@@ -73,14 +73,29 @@ pure validate(description: machine.Machine) -> Result[Unit, Error] {
   Ok(())
 }
 
+## A legacy pair reopens the configured name in a different process.
+export pure process_local(path: Path) -> Bool {
+  for name in [path, path.normalize()] {
+    for prefix in [p"/dev/fd", p"/dev/stdin", p"/dev/stdout", p"/dev/stderr", p"/proc/self", p"/proc/thread-self"] {
+      if name.starts_with(prefix) { return true }
+    }
+    if name.starts_with(p"/proc") {
+      let parts = name.components()
+      if parts.len() >= 3 and rx"^[0-9]+$".matches(parts[2].display()) { return true }
+      if parts.len() >= 4 and parts[3] in [p"fd", p"root", p"cwd", p"exe"] { return true }
+    }
+  }
+  false
+}
+
 ## Writes both files. The board stays paused and unchanged.
 export proc create(paused: board.Board, files: routes.SnapshotFiles) -> Result[board.Board, Error] {
   if let socket = paused.machine.vsock {
-    if socket.path.starts_with(PROCESS_FDS) { return Err(errors.VmmError.Unsupported("legacy snapshot needs a persistent vsock path")) }
+    if process_local(socket.path) { return Err(errors.VmmError.Unsupported("legacy snapshot needs a persistent vsock path")) }
   }
   for slot in paused.slots {
     if let devices.Block(device) = slot.model {
-      if device.backing == block.Anonymous or device.drive.path.starts_with(PROCESS_FDS) {
+      if device.backing == block.Anonymous or process_local(device.drive.path) {
         return Err(errors.VmmError.Unsupported("legacy snapshot needs persistent drive paths"))
       }
     }

@@ -14,6 +14,7 @@ use lifecycle.events
 use lifecycle.log
 use memory.guest
 use snapshot.control.control
+use snapshot.control.transports
 use snapshot.state.format
 use snapshot.store.image
 use snapshot.store.pair
@@ -21,6 +22,14 @@ use snapshot.store.slots
 
 const CREATE = "/xvmm/v1/snapshots/create"
 const LOAD = "/xvmm/v1/snapshots/load"
+
+for path in [p"/dev/stdin", p"/dev/stdout", p"/dev/stderr", p"/proc/123/fd/4", p"/proc/123/task/1/fd/5",
+  p"/proc/123/root/disk", p"/proc/self/cwd/disk", p"/proc/thread-self/fd/3", p"/dev/./fd/9"] {
+  assert control.process_local(path)
+}
+for path in [p"/dev/fdisk", p"/dev/stdin-backup", p"/proc/selftest", p"dev/fd/3"] {
+  assert !control.process_local(path)
+}
 
 proc rejected(path: Str, body: Str, method = "PUT") -> Result[Unit] {
   let request = http.Request(method:, path:, body: bytes.from_text(body))
@@ -154,26 +163,49 @@ proc restored_copy(parent: Path, dir: Path, generation: Str, source: board.Board
   path.write(contents)
   let fd = unix.open_fd(path)?
   defer unix.close_fd(fd)
-  let local_path = fp"/proc/self/fd/{fd}"
-  let local = replace_disk(loaded, local_path)?
-  guard let patched = local.board else { fail "missing patched board" }
-  current = patched
-  assert current.machine.drives[0].path == local_path
-  if let devices.Block(device) = current.slots[0].model {
-    assert device.backing == block.Named and device.drive.path == local_path
-  } else { fail "missing patched disk" }
-  if let Err(problem) = control.create(current, files) {
-    assert problem is errors.VmmError.Unsupported
-  } else { fail "legacy snapshot captured a descriptor path" }
-  assert !files.state.exists()? and !files.memory.exists()?
-  let published = slots.publish(dir, "descriptor", null, current)?
-  assert slots.generation(dir, "descriptor")? == published
+  var local: events.Monitor = loaded
+  var prior: Str? = null
+  for prefix in [p"/proc/self/fd", p"/dev/fd", p"/proc/thread-self/fd", fp"/proc/{process.current_pid()?}/fd"] {
+    let local_path = prefix / f"{fd}"
+    local = replace_disk(local, local_path)?
+    guard let patched = local.board else { fail "missing patched board" }
+    current = patched
+    assert current.machine.drives[0].path == local_path
+    if let devices.Block(device) = current.slots[0].model {
+      assert device.backing == block.Named and device.drive.path == local_path
+    } else { fail "missing patched disk" }
+    if let Err(problem) = control.create(current, files) {
+      assert problem is errors.VmmError.Unsupported
+    } else { fail "legacy snapshot captured a descriptor path" }
+    assert !files.state.exists()? and !files.memory.exists()?
+    prior = slots.publish(dir, "descriptor", prior, current)?
+    assert slots.generation(dir, "descriptor")? == prior
+  }
   let updated = replace_disk(local, path)?
   guard let replaced = updated.board else { fail "missing replacement board" }
   current = replaced
   let _ = control.create(current, files)?
   assert pair.state(files.state)?.machine.drives[0].path == path
   assert files.memory.exists()?
+  Ok(())
+}
+
+proc alias_listener(parent: Path, dir: Path, source: board.Board) -> Result[Unit] {
+  let fd = unix.open_fd(parent, flags: ["directory"])?
+  defer unix.close_fd(fd)
+  let settings = machine.Vsock(guest_cid: 10, path: fp"/dev/fd/{fd}/listener")
+  let listener = vsock.open(settings)?
+  defer vsock.close(listener)
+  let model = devices.Vsock(listener)
+  let named = {...source, machine: {...source.machine, drives: [], vsock: settings},
+    slots: [board.Slot(id: "vsock", model:)], bus: bus.fresh([model], false)?}
+  let files = routes.SnapshotFiles(state: parent / "alias-state", memory: parent / "alias-ram", differential: false)
+  if let Err(problem) = control.create(named, files) {
+    assert problem is errors.VmmError.Unsupported
+  } else { fail "legacy snapshot captured a listener alias" }
+  assert !files.state.exists()? and !files.memory.exists()?
+  let generation = slots.publish(dir, "alias-listener", null, named)?
+  assert slots.generation(dir, "alias-listener")? == generation
   Ok(())
 }
 
@@ -201,6 +233,47 @@ proc listener_capture(parent: Path, dir: Path, source: board.Board) -> Result[Un
   assert slots.generation(dir, "socket-copy")? == next
   let _ = control.create(named, files)?
   assert pair.state(files.state)?.machine.vsock == settings
+  Ok(())
+}
+
+proc malformed(dir: Path, saved: image.Image, state: format.State) -> Result[Unit] {
+  let data = saved.file.read_at(0, saved.file.size()?)?
+  let encoded = format.encode(state)?
+  let size = state.machine.memory
+  let digest = hash.sha256(data[saved.start..saved.start + size])
+  let header = image.manifest(data[16..32], encoded, size, digest)?
+  let path = dir / "malformed"
+  path.write(bytes.concat([header, encoded, data[saved.start..]]))
+  path.chmod(0o600)
+  assert slots.generation(dir, "malformed")? == saved.generation
+  match slots.load(dir, "malformed", saved.generation) {
+    Err(problem) => { assert problem is errors.VmmError.Invalid }
+    Ok(restored) => { board.destroy(restored)?; fail "accepted invalid saved integer" }
+  }
+  path.unlink()?
+  Ok(())
+}
+
+proc saved_integers(dir: Path, saved: image.Image, model: devices.Model) -> Result[Unit] {
+  let state = saved.state
+  let cpu = state.processors[0]
+  for offset in [224, 248] {
+    for high in [b"\x00\x00\x00\x80", b"\x01\x00\x00\x00"] {
+      let special = change(cpu.special_registers, offset + 4, high)
+      malformed(dir, saved, {...state, processors: [{...cpu, special_registers: special}]})?
+    }
+  }
+  for pci in [false, true] {
+    let original = bus.fresh([model], pci)?
+    for accepted in [-1, 8589934592] {
+      let altered = match original {
+        bus.Windows(items) => bus.Windows([{...items[0], status: 3, accepted}])
+        bus.Pci(items) => bus.Pci({...items, functions: [{...items.functions[0], status: 3, accepted}]})
+      }
+      let records = [@state.devices[..2], transports.save(altered, [])?, @state.devices[3..]]
+      malformed(dir, saved, {...state, machine: {...state.machine, pci}, devices: records})?
+    }
+  }
   Ok(())
 }
 
@@ -245,6 +318,7 @@ proc publication(parent: Path) -> Result[Unit] {
   let old = fs.open_file(path, writable: false)?
   defer old.close()
   let original = image.verify(old)?
+  saved_integers(dir, original, model)?
   damaged(parent, original)?
   for readonly in [false, true] {
     let copy = image.disk(original, dir, {...drive, read_only: readonly}, original.start + ram.size, 512)?
@@ -267,6 +341,7 @@ proc publication(parent: Path) -> Result[Unit] {
   assert raced.identity() is Err(_)
   restored_copy(parent, dir, second, source)?
   listener_capture(parent, dir, source)?
+  alias_listener(parent, dir, source)?
   assert first != second and image.verify(old)?.generation == first
   assert slots.publish(dir, "base", first, source) is Err(_)
   if let Err(problem) = slots.load(dir, "base", first) { assert problem is slots.Failure.Conflict } else { fail "loaded stale generation" }

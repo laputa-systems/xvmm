@@ -9,6 +9,7 @@ const MAX_MSRS = 1024
 const MAX_CPUID = 256
 const CAP_XSAVE2 = 208
 const DEADLINE = 1760
+const CR0_OFFSET = 224
 const CR4_OFFSET = 248
 const CR4_CET = 8388608
 
@@ -31,7 +32,12 @@ pure serializable(index: Int) -> Bool {
 }
 
 pure require_shadow_stack_absent(features: Bytes, special: Bytes) -> Result[Unit, Error] {
-  if bytes.unpack_le(special, 8, offset: CR4_OFFSET)?.bit_and(CR4_CET) == 0 { return Ok(()) }
+  let cr0 = bytes.unpack_le(special, 8, offset: CR0_OFFSET)?
+  let cr4 = bytes.unpack_le(special, 8, offset: CR4_OFFSET)?
+  if cr0 < 0 or cr0 > 4294967295 or cr4 < 0 or cr4 > 4294967295 {
+    return Err(errors.VmmError.Invalid("reserved control register bits"))
+  }
+  if cr4.bit_and(CR4_CET) == 0 { return Ok(()) }
   for i in range((features.len() - 8) / 40) {
     let at = 8 + i * 40
     if bytes.unpack_le(features, 4, offset: at)? == 7 and bytes.unpack_le(features, 4, offset: at + 4)? == 0 and
