@@ -118,3 +118,34 @@ let cancelled = vsock.ready(saturated, queues, ram, endpoint, ["readable"])?.dev
 assert cancelled.connections[0].phase == vsock.Cancelled and cancelled.connections[0].fd == -1
 assert cancelled.pending.len() == 64
 print "pending peer data, receive shutdown and cancelled handshake passed"
+
+# A published reset waits for a guest event-queue notification: the board's own
+# service retry must not acknowledge it, while a guest notification does.
+let event = driver.queue(size: 1)
+driver.descriptor(ram, 0, driver.DATA, 8, flags: driver.DEVICE_WRITES)?
+driver.set_flags(ram, 1)?
+driver.offer(ram, 0, [0], size: 1)?
+let armed = vsock.transport_reset({...model, connections: [], pending: []})
+let published = vsock.notify(armed, [queues[0], queues[1], event], ram, 2)?
+assert published.device.event_ack and !published.device.reset_event
+assert published.interrupts == [2]
+assert published.queues[2].next_available == 1 and published.queues[2].next_used == 1
+assert bytes.unpack_le(guest.read(ram, driver.DATA, 4)?, 4)? == 0
+let retried = vsock.notify(published.device, published.queues, ram, 2, scheduled: true)?
+assert retried.device.event_ack
+let acknowledged = vsock.notify(retried.device, retried.queues, ram, 2)?
+assert !acknowledged.device.event_ack
+driver.set_flags(ram, 0)?
+print "event retry preserves the reset acknowledgment passed"
+
+# A chain whose total length cannot be a used-ring length is finished with
+# zero bytes and the reset stays armed.
+let wide = driver.queue(size: 2)
+driver.descriptor(ram, 0, driver.DATA, 4, flags: driver.DEVICE_WRITES + driver.NEXT, next: 1)?
+driver.descriptor(ram, 1, driver.DATA, 4294967295, flags: driver.DEVICE_WRITES)?
+driver.offer(ram, 0, [0], size: 2)?
+let unwritable = vsock.notify(vsock.transport_reset({...model, connections: [], pending: []}), [queues[0], queues[1], wide], ram, 2)?
+assert unwritable.device.reset_event and !unwritable.device.event_ack
+assert unwritable.queues[2].next_used == 1 and unwritable.queues[2].settled == 1
+assert driver.used(ram, 0, 1, size: 2)? == "1 [0:0]"
+print "unrepresentable event chain is finished with zero length"

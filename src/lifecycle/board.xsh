@@ -182,9 +182,9 @@ proc read_memory(board: Board, vcpu: kvm.Vcpu, access: kvm.MemoryAccess) -> Resu
   Ok(same({...board, bus: done.bus}))
 }
 
-proc notify(board: Board, item: space.NotifiedQueue) -> Result[Board] {
+proc notify(board: Board, item: space.NotifiedQueue, scheduled = false) -> Result[Board] {
   let index = item.device
-  served(board, index, devices.notify(board.slots[index].model, bus.queues(board.bus, index), board.ram, item.queue)?)
+  served(board, index, devices.notify(board.slots[index].model, bus.queues(board.bus, index), board.ram, item.queue, scheduled:)?)
 }
 
 ## Apply a transport event, keeping host setup errors for the monitor log.
@@ -219,13 +219,14 @@ export proc after_write(board: Board, done: bus.Written) -> Result[Turn, Error] 
   }
 }
 
-## Consume a single retry before returning to the other event sources.
+## Consume a single retry before returning to the other event sources. A retry
+## is the board's own service, not a guest notification.
 export proc serve_pending(board: Board) -> Result[Board, Error] {
   if board.pending.is_empty() { return Ok(board) }
   let item = board.pending[0]
   let next = {...board, pending: board.pending[1..]}
   if !bus.active(board.bus, item.device) { return Ok(next) }
-  notify(next, item)
+  notify(next, item, scheduled: true)
 }
 
 proc write_memory(board: Board, access: kvm.MemoryAccess) -> Result[Turn] {

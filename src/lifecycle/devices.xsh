@@ -59,12 +59,13 @@ export pure configuration(model: Model) -> Bytes {
   match model { Block(it) => block.configuration(it), Net(it) => nic.configuration(it), Vsock(it) => vsock.configuration(it) }
 }
 
-## Serves a queue the driver notified.
-export proc notify(model: Model, queues: List[ring.Queue], ram: guest.Memory, index: Int) -> Result[Served, Error] {
+## Serves a queue the driver notified. scheduled marks service the board scheduled
+## itself rather than a guest notification, which a device may treat apart.
+export proc notify(model: Model, queues: List[ring.Queue], ram: guest.Memory, index: Int, scheduled: Bool = false) -> Result[Served, Error] {
   match model {
     Block(it) => { let done = block.notify(it, queues, ram, index)?; Ok(Served(model: Block(done.device), queues: done.queues, interrupts: done.interrupts)) }
     Net(it) => { let done = nic.notify(it, queues, ram, index)?; Ok(Served(model: Net(done.device), queues: done.queues, interrupts: done.interrupts)) }
-    Vsock(it) => { let done = vsock.notify(it, queues, ram, index)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupts: done.interrupts)) }
+    Vsock(it) => { let done = vsock.notify(it, queues, ram, index, scheduled:)?; Ok(Served(model: Vsock(done.device), queues: done.queues, interrupts: done.interrupts)) }
   }
 }
 

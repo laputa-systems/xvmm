@@ -343,17 +343,18 @@ proc serve_event(device: Vsock, queues: List[ring.Queue], ram: guest.Memory) -> 
   guard let chain = taken.chain else { return Ok(Served(device:, queues:, interrupts: [])) }
   var valid = chain.terminated
   var capacity = 0
+  var representable = true
   for buffer in chain.buffers {
     if !buffer.writable { valid = false }
-    capacity += buffer.length
+    if buffer.length > 4294967295 - capacity { representable = false } else { capacity += buffer.length }
   }
-  if valid and capacity >= 4 {
+  if valid and representable and capacity >= 4 {
     let event = bytes.pack_le(TRANSPORT_RESET, 4)?
     let written = match ring.write(chain, ram, 0, event) { Ok(_) => capacity, Err(_) => 0 }
     let finished = ring.finish(taken.queue, ram, chain, written)?
     let settled = ring.settle(finished, ram)?
     let done = if written == capacity { {...device, reset_event: false, event_ack: true} } else { device }
-    return Ok(Served(device: done, queues: [queues[0], queues[1], settled.queue], interrupts: if settled.interrupt { [2] } else { [] }))
+    return Ok(Served(device: done, queues: [queues[0], queues[1], settled.queue], interrupts: if written == capacity or settled.interrupt { [2] } else { [] }))
   }
   let finished = ring.finish(taken.queue, ram, chain, 0)?
   let settled = ring.settle(finished, ram)?
@@ -361,9 +362,11 @@ proc serve_event(device: Vsock, queues: List[ring.Queue], ram: guest.Memory) -> 
 }
 
 ## Serves the requests of a queue the driver notified. The guest cannot make
-## this fail: a request it got wrong is answered or left in the queue.
-export proc notify(device: Vsock, queues: List[ring.Queue], ram: guest.Memory, index: Int) -> Result[Served, Error] {
-  let cleared = if index == 2 and device.event_ack { {...device, event_ack: false} } else { device }
+## this fail: a request it got wrong is answered or left in the queue. scheduled
+## marks service the board scheduled itself, not a guest notification: only a
+## guest event-queue notification acknowledges a published reset.
+export proc notify(device: Vsock, queues: List[ring.Queue], ram: guest.Memory, index: Int, scheduled: Bool = false) -> Result[Served, Error] {
+  let cleared = if index == 2 and device.event_ack and !scheduled { {...device, event_ack: false} } else { device }
   let event = serve_event(cleared, queues, ram)?
   let held = event.queues
   var served = if index == 1 { Served(device: event.device, queues: held, interrupts: []) } else { drain(event.device, held, ram, held[0].size)? }
