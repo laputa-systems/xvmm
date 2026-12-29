@@ -68,8 +68,55 @@ pure grant(monitor: events.Monitor) -> confine.Grant {
   confine.Grant(api:, network: api or ! description.interfaces.is_empty(), vsock: api or description.vsock != null, snapshots: api)
 }
 
+# The harness starts every monitor with an inherited descriptor open beside the
+# standard streams; the monitor keeps only what it opens itself. Descriptors
+# belong to the process and threads share the table, so par-map workers close
+# the listed numbers and the script thread keeps only its own sequence. A
+# monitor that cannot list its descriptors leaves them unknown and stops
+# rather than runs with them. unix.close_fd does not report a failed close(2),
+# so every number is inspected again after closing and a number that is still
+# open stops the monitor. A number that is not open is skipped; any other
+# failure to inspect or close stops the monitor.
+pure absent_descriptor(problem: Error) -> Bool { problem.message.ends_with("(os error 9)") }
+
+proc close_open(number: Int) -> Result[Unit, Error] {
+  match unix.fd_info(number) {
+    Ok(_) => {
+      match unix.close_fd(number) {
+        Ok(_) => {
+          match unix.fd_info(number) {
+            Ok(_) => Err(error.failure(f"inherited descriptor {number} remained open"))
+            Err(problem) => if absent_descriptor(problem) { Ok(()) } else { Err(problem) }
+          }
+        }
+        Err(problem) => if absent_descriptor(problem) { Ok(()) } else { Err(problem) }
+      }
+    }
+    Err(problem) => if absent_descriptor(problem) { Ok(()) } else { Err(problem) }
+  }
+}
+
+proc close_inherited() -> Result[Unit, Error] {
+  let entries = fs.children(p"/proc/self/fd")?
+  var numbers: List[Int] = []
+  for entry in entries {
+    let name = entry.path.display().split("/")[-1]
+    match name.parse_int() {
+      Ok(number) => if number > 2 { numbers += [number] }
+      else => {}
+    }
+  }
+  let settled = numbers |> par-map(jobs: 2, settle: true) { |number| close_open(number)? } |> collect
+  for item in settled { let _ = item? }
+  Ok(())
+}
+
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
+if let Err(problem) = close_inherited() {
+  eprint f"xvmm: {problem.message}"
+  exit FAILED
+}
 let options = match arguments.parse(args) {
   Ok(options) => options
   Err(problem) => {

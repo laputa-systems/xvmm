@@ -7,9 +7,10 @@
 ##! descriptors. WORDS are the arguments of the monitor, which receives ID too.
 ##!
 ##! The monitor replaces this process, so it keeps the process ID and the exit
-##! status. It can open files beneath DIR, its own runtime and source read-only,
-##! /dev/kvm, /dev/shm, where guest memory has a file until it is mapped, and with
-##! --network /dev/net/tun. It can create Unix sockets only.
+##! status. It can open files beneath DIR, its own runtime, source and
+##! descriptor directory read-only, /dev/kvm, /dev/shm, where guest memory has
+##! a file until it is mapped, and with --network /dev/net/tun. It can create
+##! Unix sockets only.
 ##! Wrong arguments end with status 153 before anything starts.
 
 use contracts.errors
@@ -63,7 +64,7 @@ proc plan(request: Request) -> Result[Command] {
     runtime.display(), [runtime.display(), (source / "main.xsh").display(), "--", "--id", request.id, @request.words], cwd: request.dir,
   )
   let devices = [p"/dev/kvm", p"/dev/shm", @(if request.network { [p"/dev/net/tun"] } else { [] })]
-  Ok(process.with_confinement(command, read: [runtime, source], write: [request.dir, @devices], tcp: false))
+  Ok(process.with_confinement(command, read: [runtime, source, p"/proc/self/fd"], write: [request.dir, @devices], tcp: false))
 }
 
 proc prepare(all: List[Str]) -> Result[Command] {
