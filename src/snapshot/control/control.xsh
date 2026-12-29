@@ -236,11 +236,11 @@ export proc restore(source: Source) -> Result[board.Board, Error] {
       }
       slots += [board.Slot(id: slot.id, model:)]
     }
-    capture.restore(vm, state)?
     for index in range(ram.ranges.len()) {
       let region = ram.ranges[index]
       kvm.map_memory(vm, index, region.start, ram.map, region.offset, region.length, log_dirty: description.track_dirty_pages)?
     }
+    capture.restore(vm, state)?
     if !interrupts.is_empty() { connected = bus.interrupt(connected, vm, count - 1, interrupts)? }
     board.Board(machine: description, vm:, ram:, uart: port, keyboard: keyboard.Keyboard(), slots:, bus: connected, pending:)
   }
