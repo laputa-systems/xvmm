@@ -5,8 +5,8 @@
     "sha256": "400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a"
   },
   "crabc": {
-    "url": "https://github.com/joshuarli/crabc/releases/download/release-68c0a7d5c889d92267567d6aec0bfbe660ef5e1c/crabc-static-x86_64-unknown-linux-musl.tar.xz",
-    "size": 2005652,
-    "sha256": "313290822e228acd2decb339f97a7a994ba26d592451bac9305b561eda9db912"
+    "url": "https://github.com/joshuarli/crabc/releases/download/release-9e3b3d6cb8670098d07a99885dc77a82e5821e3d/crabc-static-x86_64-unknown-linux-musl.tar.xz",
+    "size": 2006896,
+    "sha256": "f71ca9c5ab44dbc151fcfc5541214d9066946088128bac1be0945d1b9c1a6297"
   }
 }
