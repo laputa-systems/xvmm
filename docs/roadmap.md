@@ -6,7 +6,7 @@ This is the single plan for this repository: all current and future work, and th
 
 **XV1 on Threadripper.** Use the primary checkout and a dedicated controller. No scratch result counts toward main. Run signed preflight on each landing before publication. After a shared epoch it requires a new reviewed gain. Only the coordinator signs, lands or publishes. Compare the controller head with Git and the remote before continuing. Never initialize over a missing live store or take over a claim based on its age.
 
-**Live score.** On 2026-12-30T14:33Z the Threadripper controller at `dbc7d19` counts **269 of 640** required cases under evaluator `dc202489`: host 11/11, boot-x86 15/15, serial-irq 8/8, memory-queue 22/22, api 48/48, block 52/52, net 11/11, vsock 9/9, pci 11/11, state 10/10, snapshot 37/37, integration 26/26, confinement 7/7, qualification 2/8, arm64-kvm 0/187, arm64-hvf 0/178. Refresh this line from `dev/lanes.xsh status` at each epoch; the controller state is local to Threadripper.
+**Live score.** On 2026-12-30T17:46Z the Threadripper controller at `4903549` counts **269 of 640** required cases under evaluator `9c2f3f0c`: host 11/11, boot-x86 15/15, serial-irq 8/8, memory-queue 22/22, api 48/48, block 52/52, net 11/11, vsock 9/9, pci 11/11, state 10/10, snapshot 37/37, integration 26/26, confinement 7/7, qualification 2/8, arm64-kvm 0/187, arm64-hvf 0/178. Refresh this line from `dev/lanes.xsh status` at each epoch; the controller state is local to Threadripper.
 
 ```sh
 cd "$HOME/repos/laputa-systems/xvmm" || exit 1
