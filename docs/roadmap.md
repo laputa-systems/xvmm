@@ -6,7 +6,7 @@ This is the single plan for this repository: all current and future work, and th
 
 **XV1 on Threadripper.** Use the primary checkout and a dedicated controller. No scratch result counts toward main. Run signed preflight on each landing before publication. After a shared epoch it requires a new reviewed gain. Only the coordinator signs, lands or publishes. Compare the controller head with Git and the remote before continuing. Never initialize over a missing live store or take over a claim based on its age.
 
-**Live score.** On 2026-12-29T21:13Z the Threadripper controller at `4d01e00` counts **269 of 640** required cases under evaluator `c494bf19`: host 11/11, boot-x86 15/15, serial-irq 8/8, memory-queue 22/22, api 48/48, block 52/52, net 11/11, vsock 9/9, pci 11/11, state 10/10, snapshot 37/37, integration 26/26, confinement 7/7, qualification 2/8, arm64-kvm 0/187, arm64-hvf 0/178. Refresh this line from `dev/lanes.xsh status` at each epoch; the controller state is local to Threadripper.
+**Live score.** On 2026-12-30T00:15Z the Threadripper controller at `73d8d18` counts **269 of 640** required cases under evaluator `c28d2433`: host 11/11, boot-x86 15/15, serial-irq 8/8, memory-queue 22/22, api 48/48, block 52/52, net 11/11, vsock 9/9, pci 11/11, state 10/10, snapshot 37/37, integration 26/26, confinement 7/7, qualification 2/8, arm64-kvm 0/187, arm64-hvf 0/178. Refresh this line from `dev/lanes.xsh status` at each epoch; the controller state is local to Threadripper.
 
 ```sh
 cd "$HOME/repos/laputa-systems/xvmm" || exit 1
@@ -34,7 +34,7 @@ The owner authorized opening XV1 on Threadripper after evaluator and review qual
 
 **Scratch proof.** All twelve legacy approvals used one coordinator placeholder. Disregard them. The independently reviewed `861072c` epoch retained 82 IDs under evaluator `0eeb70d`. A DeepSeek worker resumed `5e64ba7` and the coordinator addressed independent review findings. The final API candidate `a289330` passed 144/144 focused plays and 10/10 quota plays. The controller accepted 46 new IDs, preserved every earlier ID and rejected the reverse comparison. Preflight passed there and in a fresh clone with a separate key-free store. This is provisional Threadripper evidence only.
 
-The guest files and the runtime are only on Threadripper, in `~/.cache/xvmm/files-56ffc03b715e7aee` and `runtime-59f9f3455f6f5867`. `fixtures.xsh` makes the first. `laputa.xsh` builds `laputa.tar`; the Asterinas kernel, root image and initial disk come from Laputa's build `fc7228a63b40` in `.out/asterinas-firecracker/builds`. [fixtures.json](../conformance/fixtures.json) has their digests.
+The guest files and the runtime are only on Threadripper, in `~/.cache/xvmm/files-56ffc03b715e7aee` and `runtime-9cc93cd9c461d01a`. `fixtures.xsh` makes the first. `laputa.xsh` builds `laputa.tar`; the Asterinas kernel, root image and initial disk come from Laputa's build `fc7228a63b40` in `.out/asterinas-firecracker/builds`. [fixtures.json](../conformance/fixtures.json) has their digests.
 
 **Historical dry run.** The following paths refer only to the signed XV0 rehearsal. Leave the Mac transfer idle. Set each lane's own `.work/tmp` as its TMPDIR. Each scratch clone has its own local origin. Never publish its main or its signing key.
 
