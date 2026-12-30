@@ -14,6 +14,11 @@ const JOURNAL = "tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_jo
 const ISOLATION = "tests/system/trust_guest.xsh::firecracker_restores_share_no_writable_state_or_identity"
 const REUSE = "tests/system/trust_guest.xsh::firecracker_persistent_barrier_is_reused_until_an_input_changes"
 const DEATH = "tests/system/firecracker_parent_death.xsh::firecracker_guest_dies_when_harness_is_killed"
+const ASTERINAS_JOURNAL = "tests/system/asterinas_trust_guest.xsh::asterinas_power_cut_at_every_journal_fsync_recovers_forward"
+const ASTERINAS_ISOLATION = "tests/system/asterinas_trust_guest.xsh::asterinas_restores_share_no_writable_state_or_identity"
+const ASTERINAS_REUSE = "tests/system/asterinas_trust_guest.xsh::asterinas_persistent_barrier_is_reused_until_an_input_changes"
+const ASTERINAS_DEATH = "tests/system/asterinas_parent_death.xsh::asterinas_guest_dies_when_harness_is_killed"
+const ASTERINAS_KEYS = "tests/system/asterinas_barrier.xsh::asterinas_barrier_key_"
 const KEYS = [
   "changes_with_the_firecracker_binary", "changes_with_the_kernel", "changes_with_the_initramfs", "changes_with_the_guest_memory",
   "changes_with_the_harness_revision", "changes_with_the_host_cpu_model", "changes_with_the_host_kernel", "changes_with_the_kvm_module_parameters",
@@ -28,6 +33,12 @@ pure trial(name: Str) -> Result[Trial] {
     "linux-isolation" => Ok(Trial(backend: RESTORED, tests: [ISOLATION], witness: laputa_result.Isolation))
     "linux-cache" => Ok(Trial(backend: RESTORED, tests: [@[f"tests/system/firecracker_barrier.xsh::barrier_key_{key}" for key in KEYS], REUSE]))
     "linux-cleanup" => Ok(Trial(backend: COLD, tests: [DEATH]))
+    "asterinas-trust" => Ok(Trial(backend: RESTORED, tests: [ASTERINAS_JOURNAL]))
+    "asterinas-barrier" => Ok(Trial(backend: RESTORED, tests: [ASTERINAS_REUSE]))
+    "asterinas-restore" => Ok(Trial(backend: RESTORED, tests: [ASTERINAS_ISOLATION], witness: laputa_result.Restore))
+    "asterinas-isolation" => Ok(Trial(backend: RESTORED, tests: [ASTERINAS_ISOLATION], witness: laputa_result.Isolation))
+    "asterinas-cache" => Ok(Trial(backend: RESTORED, tests: [@[f"{ASTERINAS_KEYS}{key}" for key in KEYS], ASTERINAS_REUSE]))
+    "asterinas-cleanup" => Ok(Trial(backend: COLD, tests: [ASTERINAS_DEATH]))
     else => fail f"no case CONSUMER/{name}"
   }
 }
@@ -44,23 +55,27 @@ busybox timeout 100 "$@"
 status=$?
 if [ "$status" = 0 ]; then
   [ "$0" = watched ] && exit 0
-  cd /tmp/xsh-test-*-firecracker_restores_share_no_writable_state_or_identity || exit 1
+  case "$*" in
+    *asterinas_restores_share_no_writable_state_or_identity*) family=asterinas; suffix=ext2 ;;
+    *) family=firecracker; suffix=ext4 ;;
+  esac
+  cd /tmp/xsh-test-*-"$family"_restores_share_no_writable_state_or_identity || exit 1
   if [ "$0" = isolation ]; then
-    cd firecracker-isolation-disks-* || exit 1
+    cd "$family"-isolation-disks-* || exit 1
     different() {
       busybox cmp -s "$1" "$2"
       [ "$?" = 1 ] || { echo "expected distinct readable disks $1 and $2" >&2; exit 1; }
     }
-    different run-a.ext4 run-b.ext4
-    different base.ext4 run-a.ext4
-    different base.ext4 run-b.ext4
+    different run-a.$suffix run-b.$suffix
+    different base.$suffix run-a.$suffix
+    different base.$suffix run-b.$suffix
     echo "both disks differ from each other and the base"
     exit 0
   fi
   for part in work a b; do
-    set -- firecracker-isolation-"$part"-*
+    set -- "$family"-isolation-"$part"-*
     [ "$#" = 1 ] || { echo "ambiguous restore directory for $part" >&2; exit 1; }
-    if [ "$part" = work ]; then set -- "$1"/initramfs.cpio.barrier-source-*; fi
+    if [ "$part" = work ]; then set -- "$1"/initramfs.cpio*.barrier-source-*; fi
     [ "$#" = 1 ] && [ -f "$1/serial.log" ] || { echo "expected one serial log for $part in $*" >&2; exit 1; }
     echo "$part"
     busybox awk '/BARRIER_READY|CUT witness/ {sub(/\r$/, ""); print; found=1} END {if (!found) exit 1}' "$1/serial.log" ||

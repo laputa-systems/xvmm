@@ -1,5 +1,4 @@
 {
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
-  "M-ARM:": "XSH has no Hypervisor.framework interface yet",
-  "L-X86:CONSUMER/asterinas-": "the pinned Laputa has no Asterinas test for this guest behavior; its deciding files (trust_guest.xsh, firecracker_barrier.xsh, firecracker_parent_death.xsh) cover Linux guests only and neither the pinned commit 7c26b409 nor Laputa origin/master a111ee8a has Asterinas equivalents; unblocking needs upstream Laputa coverage"
+  "M-ARM:": "XSH has no Hypervisor.framework interface yet"
 }

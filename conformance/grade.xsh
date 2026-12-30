@@ -51,13 +51,18 @@ let corpus = [entry.path for entry in trusted if entry.path.relative_to(home).di
 
 let subject = player.candidate(runtime, tree)
 let known = [id for id in ids if id in frozen.cases]
-let playable = [@[id for id in known if id.starts_with(LONG)], @[id for id in known if ! id.starts_with(LONG)]]
+let long = [id for id in known if id.starts_with(LONG)]
+let ordinary = [id for id in known if ! id.starts_with(LONG)]
 
 proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == frozen.cases[id].transcript }
 
 var results: Map[player.Played] = {}
-let first = player.play(subject, files, [evidence.name(id) for id in playable], jobs: 6, deadline: begun + START_DEADLINE * SECOND)?
-for index in range(playable.len()) { results[playable[index]] = first[index] }
+let deadline = begun + START_DEADLINE * SECOND
+# A consumer case keeps a guest and its snapshot in memory: four at a time fits the admission cap.
+let slow = player.play(subject, files, [evidence.name(id) for id in long], jobs: 4, deadline:)?
+for index in range(long.len()) { results[long[index]] = slow[index] }
+let fast = player.play(subject, files, [evidence.name(id) for id in ordinary], jobs: 6, deadline:)?
+for index in range(ordinary.len()) { results[ordinary[index]] = fast[index] }
 
 proc row(id: Str) -> Result[Row] {
   let profile = id.split(":")[0]

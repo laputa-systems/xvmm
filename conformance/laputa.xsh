@@ -3,7 +3,7 @@
 ##! The rest comes from this machine, an x86 Alpine host with the kernel below,
 ##! so another state of the host gives another archive than the pinned one.
 
-const LAPUTA = "7c26b4094840b12da5868b5111fbaef6dd6bb669"
+const LAPUTA = "7c314c136da9133e71d418af152e3169fdcbf340"
 const PARTS = [
   "ci", "guest", "infra/asterinas", "packages/ca-certificates", "packages/linux", "packages/linux-headers", "pm", "system", "tests", "trust",
   "xinit", "xsht-config.ini",
