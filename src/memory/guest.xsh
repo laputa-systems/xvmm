@@ -59,8 +59,8 @@ proc dirty_map(dir: Path, size: Int) -> Result[SharedMap, Error] {
   }
 }
 
-## Allocates zeroed RAM in an unnamed file below dir.
-export proc allocate(dir: Path, size: Int) -> Result[Memory, Error] {
+## Allocates zeroed RAM in an unnamed file below dir, at the given ranges.
+export proc allocate_ranges(dir: Path, size: Int, placed: List[Range]) -> Result[Memory, Error] {
   let path = fs.temp_sibling(dir / "memory")?
   let file = fs.open_file(path, create: true)?
   path.remove()
@@ -68,7 +68,7 @@ export proc allocate(dir: Path, size: Int) -> Result[Memory, Error] {
   let map = fs.map_shared(file, size)?
   file.close()
   match dirty_map(dir, size) {
-    Ok(dirty) => Ok(Memory(map:, size:, ranges: ranges(size), dirty:))
+    Ok(dirty) => Ok(Memory(map:, size:, ranges: placed, dirty:))
     Err(problem) => {
       if let Err(cleanup) = map.close() {
         return Err(errors.VmmError.Host(errors.combined(problem, [cleanup])), cause: problem)
@@ -77,6 +77,9 @@ export proc allocate(dir: Path, size: Int) -> Result[Memory, Error] {
     }
   }
 }
+
+## Allocates zeroed RAM in an unnamed file below dir, at the x86 memory map.
+export proc allocate(dir: Path, size: Int) -> Result[Memory, Error] { allocate_ranges(dir, size, ranges(size)) }
 
 ## Releases the mappings of guest memory. The first failure is the cause and the
 ## message names every failed release.
