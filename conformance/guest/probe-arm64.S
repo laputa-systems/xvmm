@@ -15,7 +15,7 @@ _image:
         .word   0                       // code1
         .quad   0                       // text_offset
         .quad   229408                  // image_size
-        .quad   0                       // flags: little-endian, 4 KiB pages
+        .quad   10                      // flags: little-endian (0), 4 KiB pages (1), placement anywhere (1)
         .quad   0, 0, 0                 // res2, res3, res4
         .word   0x644d5241              // magic "ARMd"
         .word   0                       // res5

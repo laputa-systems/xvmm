@@ -61,24 +61,33 @@ proc header(flags: Int, offset: Int, size: Int, magic: Int) -> Result[Bytes, Err
   Ok(data)
 }
 
-let parsed = image.inspect(header(1, 0, 4096, 1683309121)?)?
-assert parsed.text_offset == 0 and parsed.image_size == 4096 and parsed.flags == 1
-assert image.inspect(header(0, 0, 0, 1683309121)?) is Err(errors.VmmError.Invalid {..})
-assert image.inspect(header(2, 0, 0, 1683309121)?) is Err(errors.VmmError.Invalid {..})
-assert image.inspect(header(16, 0, 0, 1683309121)?) is Err(errors.VmmError.Invalid {..})
-assert image.inspect(header(1, 0, 0, 0)?) is Err(errors.VmmError.Invalid {..})
+# Flags: bit 0 big-endian, bits 1-2 page size, bit 3 placement anywhere. A real
+# Firecracker CI kernel (6.1.155 aarch64) carries 0xa: little-endian, 4 KiB, anywhere.
+let parsed = image.inspect(header(10, 0, 4096, 1682788929)?)?
+assert parsed.text_offset == 0 and parsed.image_size == 4096 and parsed.flags == 10
+assert parsed.page_size == 4096 and parsed.anywhere == true
+let plain = image.inspect(header(0, 0, 4096, 1682788929)?)?
+assert plain.page_size == 0 and plain.anywhere == false
+let sixteen = image.inspect(header(4, 0, 4096, 1682788929)?)?
+assert sixteen.page_size == 16384 and sixteen.anywhere == false
+let sixtyfour = image.inspect(header(6, 0, 4096, 1682788929)?)?
+assert sixtyfour.page_size == 65536
+assert image.inspect(header(1, 0, 0, 1682788929)?) is Err(errors.VmmError.Invalid {..})
+assert image.inspect(header(16, 0, 0, 1682788929)?) is Err(errors.VmmError.Invalid {..})
+assert image.inspect(header(10, 0, 0, 0)?) is Err(errors.VmmError.Invalid {..})
 assert image.inspect(bytes.zero(40)?) is Err(errors.VmmError.Invalid {..})
 let placed = image.placement(parsed, 4096, 134217728)?
 assert placed.entry == 1073741824 + 2097152 and placed.end == placed.entry + 4096
-let shifted = image.placement(image.inspect(header(1, 4096, 0, 1683309121)?)?, 4096, 134217728)?
+let shifted = image.placement(image.inspect(header(10, 4096, 0, 1682788929)?)?, 4096, 134217728)?
 assert shifted.entry == placed.entry + 4096
-assert image.placement(image.inspect(header(1, 0, 134217729, 1683309121)?)?, 4096, 134217728) is Err(errors.VmmError.Invalid {..})
+assert image.placement(image.inspect(header(10, 0, 134217729, 1682788929)?)?, 4096, 134217728) is Err(errors.VmmError.Invalid {..})
+assert image.inspect(header(10, 2097152, 4096, 1682788929)?) is Err(errors.VmmError.Invalid {..})
 
 tempdir dir {
   let ram = layout.memory(dir, 134217728)?
   defer guest.release(ram)?
   let good = dir / "Image"
-  good.write(bytes.concat([header(1, 0, 4096, 1683309121)?, bytes.from_ints([170, 187, 204, 221])?]))
+  good.write(bytes.concat([header(10, 0, 4096, 1682788929)?, bytes.from_ints([170, 187, 204, 221])?]))
   let handle = files.open(good)?
   defer handle.close()
   let loaded = image.load(handle, ram)?
