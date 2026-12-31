@@ -1,11 +1,20 @@
-##! Grades a candidate: grade.xsh -- TREE HEAD FOCUS, started by verify.xsh. It
+##! Grades a candidate: grade.xsh -- TREE HEAD FOCUS [host-only], started by verify.xsh. It
 ##! prints one report of every required case. TREE holds the sources of commit
 ##! HEAD. With a FOCUS the transcript of that case goes to standard error.
+##!
+##! Each grading host plays the profiles it owns: the Linux x86-64 host plays
+##! L-X86 and U, the Apple Silicon host plays M-ARM. A host that is sent cases of
+##! another grading host, with frozen transcripts, runs this script there over ssh:
+##! XVMM_HVF_HOST names the Apple Silicon host and XVMM_KVM_HOST the Linux one.
+##! With host-only it grades its own profiles and leaves the rest blocked, so the
+##! host that started it takes only those rows.
 
 use evidence
+use lib.host
 use player
 
 type Row = {profile: Str, id: Str, reference: Str, expected: Str, observed: Str, artifact: Str, outcome: Str, reason: Str, applicable: Bool}
+type Report = {cases: List[Row]}
 
 const CORPUS = ["blocked.json", "contract.json", "expected.json", "fixtures.json", "plan.json", "upstream.tsv"]
 const SECOND = 1000000000
@@ -14,13 +23,24 @@ const SECOND = 1000000000
 const LONG = "L-X86:CONSUMER/"
 const START_DEADLINE = 190
 const RECORDED = "the recorded transcript"
+const HOST_ONLY = "host-only"
+const X86_HOST = "linux-x86_64"
+const APPLE_HOST = "darwin-arm64"
 
-exit 2 unless args.len() == 3
+exit 2 unless args.len() == 3 or (args.len() == 4 and args[3] == HOST_ONLY)
 let tree = fp"{args[0]}".resolve()?
 let head = args[1]
 let focus = args[2]
+let only = args.len() == 4
 let home = process.script_path()?.resolve()?.parent()
 let begun = time.monotonic()?
+let here = evidence.host()?
+
+pure profile_of(id: Str) -> Str { id.split(":")[0] }
+
+# Which host grades the profiles of the other class.
+pure peer_of(host: Str) -> Str { if host == APPLE_HOST { X86_HOST } else { APPLE_HOST } }
+pure peer_name(peer: Str) -> Str { if peer == APPLE_HOST { "XVMM_HVF_HOST" } else { "XVMM_KVM_HOST" } }
 
 proc digest_of(names: List[Path]) -> Result[Str] {
   let lines = [f"{path.relative_to(home)} {hash.sha256(path)?.hex()}" for path in names]
@@ -33,7 +53,7 @@ let files = evidence.files(home)?
 
 # Checks everything a verdict rests on, before anything of the candidate runs.
 proc require_inputs() {
-  let pin = evidence.runtime(home)?
+  let pin = evidence.pin(home)?
   fail f"run this with the pinned runtime, a build of XSH {pin.commit}" unless hash.sha256(runtime)?.hex() == pin.sha256
   # The sandbox holds no other program, so a candidate cannot hand the work to one.
   for entry in fs.walk(tree / "src", gitignore: false, hidden: true)? {
@@ -50,7 +70,8 @@ let sources = [entry.path for entry in trusted if entry.path.relative_to(home).d
 let corpus = [entry.path for entry in trusted if entry.path.relative_to(home).display() in CORPUS]
 
 let subject = player.candidate(runtime, tree)
-let known = [id for id in ids if id in frozen.cases]
+let mine = [id for id in ids if evidence.owner(profile_of(id)) == here]
+let known = [id for id in mine if id in frozen.cases]
 let long = [id for id in known if id.starts_with(LONG)]
 let ordinary = [id for id in known if ! id.starts_with(LONG)]
 
@@ -64,15 +85,39 @@ for index in range(long.len()) { results[long[index]] = slow[index] }
 let fast = player.play(subject, files, [evidence.name(id) for id in ordinary], jobs: 6, deadline:)?
 for index in range(ordinary.len()) { results[ordinary[index]] = fast[index] }
 
+# Frozen cases of the other grading host are played there, and their rows come back.
+proc aboard() -> Result[Map[Row], Error] {
+  let peer = peer_of(here)
+  let outbound = [id for id in ids if evidence.owner(profile_of(id)) == peer and id in frozen.cases]
+  var rows: Map[Row] = {}
+  if only or outbound.is_empty() { return Ok(rows) }
+  let name = env.get(peer_name(peer)) ?? ""
+  if name == "" { fail f"set {peer_name(peer)} to the {peer} host that grades {outbound.len()} frozen cases" }
+  let captured = host.capture_on(name, peer, home, tree, "grade.xsh", ["candidate", head, "", HOST_ONLY])?
+  fail f"grading on {name} failed, exit {captured.status.exit_code()?}: {captured.stderr}" unless captured.status.ok
+  let report = json.decode(captured.stdout)?.require(Report)?
+  for row in report.cases {
+    let id = f"{row.profile}:{row.id}"
+    if id in outbound { rows[id] = row }
+  }
+  fail f"{name} graded {rows.len()} of {outbound.len()} cases sent to it" unless rows.len() == outbound.len()
+  Ok(rows)
+}
+let abroad = aboard()?
+
 proc row(id: Str) -> Result[Row] {
-  let profile = id.split(":")[0]
+  let profile = profile_of(id)
   let name = id.split(":")[1]
   guard let expected = frozen.cases.get(id) else {
     guard let reason = evidence.blocked(reasons, id) else { fail f"nothing says what {id} must print" }
     return Ok(Row(profile:, id: name, reference: evidence.digest(f"nothing recorded for {id}"), expected: RECORDED, observed: "", artifact: "", outcome: "blocked", reason:, applicable: true))
   }
+  if id in abroad { return Ok(abroad[id]) }
   let reference = evidence.digest(expected.transcript.join("\n"))
-  let played = results[id]
+  guard let played = results.get(id) else {
+    let reason = if evidence.owner(profile) == "" { evidence.blocked(reasons, id) ?? "no host grades this profile" } else { f"the {evidence.owner(profile)} host grades this case" }
+    return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: "", artifact: "", outcome: "blocked", reason:, applicable: true))
+  }
   if matches(id, played) {
     return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: RECORDED, artifact: reference, outcome: "native", reason: "", applicable: true))
   }

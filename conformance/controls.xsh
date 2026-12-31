@@ -86,7 +86,7 @@ tempdir temp {
     failures += settle(f"{name} is refused", says in graded.problem, graded.problem.lines()[0])
   }
   let pins = [
-    {file: "runtime.json", from: evidence.runtime(home)?.sha256, says: "pinned runtime"},
+    {file: "runtime.json", from: evidence.pin(home)?.sha256, says: "pinned runtime"},
     {file: "expected.json", from: evidence.frozen(home)?.files["init"], says: "is not the file"},
   ]
   for {file, from, says} in pins {

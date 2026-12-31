@@ -1,8 +1,13 @@
 ##! What the evaluator holds fixed: the runtime, the guest files and the
 ##! transcript each case must have.
 
+## One pinned runtime binary: its XSH commit and SHA-256.
+export type Pin = {commit: Str, sha256: Str}
+
 ## The runtime that runs the evaluator and the candidate. commit is the source.
-export type Runtime = {commit: Str, sha256: Str}
+## commit and sha256 pin the Linux x86-64 host, which grades the L-X86 and U
+## profiles; hosts pins the runtime of every other grading host class.
+export type Runtime = {commit: Str, sha256: Str, hosts: Map[Pin]}
 
 ## Where an expectation comes from: "firecracker" when the reference printed it,
 ## "contract" when it was written from docs/parity.md.
@@ -19,6 +24,30 @@ const PROFILE = "L-X86:"
 
 ## Reads the pinned runtime of an evaluator tree.
 export proc runtime(home: Path) -> Result[Runtime, Error] { json.read(home / "runtime.json")?.require_exact(Runtime) }
+
+## The grading host class of this process: Apple Silicon runs the M-ARM profiles
+## and every other host the L-X86 and U ones.
+export proc host() -> Result[Str, Error] {
+  let info = system.uname()?
+  Ok(if info.sysname == "Darwin" { "darwin-arm64" } else { "linux-x86_64" })
+}
+
+## The runtime pin of one host class. The top-level pin is the Linux x86-64 one.
+export proc pin_of(home: Path, host: Str) -> Result[Pin, Error] {
+  let pinned = runtime(home)?
+  if host in pinned.hosts { return Ok(pinned.hosts[host]) }
+  Ok(Pin(commit: pinned.commit, sha256: pinned.sha256))
+}
+
+## The runtime pin of the host that runs this script.
+export proc pin(home: Path) -> Result[Pin, Error] { pin_of(home, host()?) }
+
+## The host class that grades a case profile; empty when no host grades it yet.
+export pure owner(profile: Str) -> Str {
+  if profile == "M-ARM" { return "darwin-arm64" }
+  if profile == "L-X86" or profile == "U" { return "linux-x86_64" }
+  ""
+}
 
 ## Reads the frozen expectations of an evaluator tree.
 export proc frozen(home: Path) -> Result[Frozen, Error] { json.read(home / "expected.json")?.require_exact(Frozen) }
