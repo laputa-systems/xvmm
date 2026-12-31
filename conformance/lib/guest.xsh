@@ -42,6 +42,22 @@ export proc prepare(kit: Kit, operations: List[probe.Op], protocol = Pvh, name =
   (kit.dir / name).write(probe.image(template, PROBE_SCRIPT, operations)?)
 }
 
+## Where the AArch64 probe's script block sits in its flat Image (guest/probe-arm64.S).
+export const ARM64_SCRIPT = 32768
+
+## Writes the AArch64 probe image that runs the operations: a flat arm64 Image
+## loaded at 0x40200000.
+export proc prepare_arm64(kit: Kit, operations: List[probe.Op], name = "kernel") -> Result[Unit, Error] {
+  let template = (kit.files / "probe-arm64").read_bytes()?
+  (kit.dir / name).write(probe.image(template, ARM64_SCRIPT, operations)?)
+}
+
+## Runs operations on an AArch64 machine and returns the report.
+export proc play_arm64(kit: Kit, operations: List[probe.Op], machine: Machine = Machine(), ms = CONSOLE_WAIT) -> Result[Str, Error] {
+  prepare_arm64(kit, operations)
+  finish(start(kit, machine)?, ms:)
+}
+
 ## The words of a run, which logs only errors unless they name another level.
 export pure logged(words: List[Str]) -> List[Str] { if "--level" in words { words } else { [@QUIET, @words] } }
 

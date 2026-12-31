@@ -2,6 +2,7 @@
 ##!
 ##! The sandbox holds the subject, its work directory and explicit grants.
 
+use evidence
 use probe
 
 ## A monitor. program is its argument vector inside the sandbox; binds are
@@ -80,7 +81,15 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
 }
 
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
+## Apple Silicon has no bubblewrap: there the monitor runs directly with the
+## runtime and sources the subject names in its binds.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}, shared: Path? = null, prefix: List[Str] = []) -> Result[Session, Error] {
+  if evidence.host()? == "darwin-arm64" {
+    let runtime = subject.binds[0]
+    let source = subject.binds[2]
+    let line = ["/usr/bin/env", f"XSH_MODULE_PATH={source}", runtime, f"{source}/main.xsh", "--", @words]
+    return enclosed(dir, [@prefix, @line])
+  }
   let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance, shared)?]
   if allowance.network {
     let far = [applet.current_exe()?, process.script_path()?.resolve()?.parent() / "peer.xsh"]

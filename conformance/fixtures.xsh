@@ -46,6 +46,8 @@ proc build(files: Path, guests: Path) {
   let init = files / "init"
   let source = guests / "init.c"
   run gcc @FLAGS $source -o $init
+  let arm64 = files / "probe-arm64"
+  run applet.current_exe()? (guests / "probe-arm64.xsh") $arm64
 }
 
 let home = process.script_path()?.resolve()?.parent()

@@ -1,7 +1,8 @@
 // The AArch64 probe guest: runs a list of operations and reports each result on
-// the PL011 serial port, like guest/probe.c on x86. The image is loaded at
-// 0x40200000 with the script block at 0x8000 (struct script, same layout as
-// probe.c). The evaluator patches the operations into .script.
+// the PL011 serial port, like guest/probe.c on x86. The image is a flat arm64
+// Linux Image: a 64-byte header (ARM\x64 magic at 0x38) then code, loaded at
+// 0x40200000 + text_offset with the script block at 0x8000 (struct script, same
+// layout as probe.c). The evaluator patches the operations into .script.
 //
 // Serial: PL011 at 0x09000000. Shutdown: PSCI SYSTEM_OFF through HVC.
 // AArch64-specific operations start at code 64; see lib/arm.xsh.
@@ -9,12 +10,22 @@
         .text
         .balign 4096
         .global _start
+_image:
+        b       1f                      // code0: branch over the header
+        .word   0                       // code1
+        .quad   0                       // text_offset
+        .quad   229408                  // image_size
+        .quad   0                       // flags: little-endian, 4 KiB pages
+        .quad   0, 0, 0                 // res2, res3, res4
+        .word   0x644d5241              // magic "ARMd"
+        .word   0                       // res5
+1:
 _start:
         adr     x19, script             // x19 = script block
         mov     sp, x19                 // stack grows down from the script
         ldr     x18, [x19, #16]         // count
         add     x20, x19, #32           // op pointer
-        mov     x21, x18                // remaining
+        add     x21, x20, x18, lsl #5   // end of the operations
         adr     x0, m_probe
         bl      puts
         b       loop
@@ -262,7 +273,8 @@ pattern:
 // ---------------------------------------------------------------- main loop
 
 loop:
-        cbz     x21, done
+        cmp     x20, x21
+        b.hs    done
         ldrh    w0, [x20]               // code
         ldrh    w23, [x20, #2]          // width
         ldr     w22, [x20, #4]          // tag
@@ -270,7 +282,6 @@ loop:
         ldr     x25, [x20, #16]         // b
         ldr     x26, [x20, #24]         // c
         add     x20, x20, #32           // next op
-        sub     x21, x21, #1
 
         cmp     w0, #1
         b.eq    op_print
@@ -337,9 +348,13 @@ op_read:
         mov     x0, x24
         mov     w1, w23
         bl      load
-        mov     x1, x0
+        mov     x27, x0
         mov     x0, x22
-        bl      value
+        bl      label
+        mov     x0, x27
+        add     w1, w23, w23            // 2 * width digits, as probe.c
+        bl      put_hex
+        bl      newline
         b       loop
 
 op_write:
@@ -459,11 +474,9 @@ op_repeat:
         b.hs    1f
         add     w28, w28, #1
         strb    w28, [x27]
-        // jump back to op index a: x20 = ops + 32*a - 32; x21 = count - a + 1
+        // jump back to op index a
         add     x20, x19, #32
         add     x20, x20, x24, lsl #5
-        sub     x21, x18, x24
-        add     x21, x21, #1
         b       loop
 1:      strb    wzr, [x27]
         b       loop
@@ -703,7 +716,7 @@ putn:
         .balign 8
 hexdigits:
         .ascii  "0123456789abcdef"
-m_probe:        .asciz "probe"
+m_probe:        .asciz "probe\n"
 m_end:          .asciz "end"
 m_ok:           .asciz "ok"
 m_bad:          .asciz "bad"

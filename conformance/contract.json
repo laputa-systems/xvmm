@@ -983,5 +983,85 @@
   "0 0 none",
   "2 2 none",
   "used 2 [0:9 1:1 2:1] 2 [3:9 0:9]"
+ ],
+ "M-ARM:ABI/create": [
+  "probe",
+  "created",
+  "1=80000000",
+  "2=1",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/map": [
+  "probe",
+  "1=112233445566781c",
+  "2=44556678",
+  "4=00b2a100",
+  "6=ok",
+  "8=01",
+  "9=ok",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/registers": [
+  "probe",
+  "1=12345678",
+  "2=1",
+  "4=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/run": [
+  "probe",
+  "1=ok",
+  "2=<secret 0>",
+  "5=000000000000002a",
+  "5=0000000000000054",
+  "5=000000000000007e",
+  "5=00000000000000a8",
+  "5=00000000000000d2",
+  "5=00000000000000fc",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/exit": [
+  "probe",
+  "0=10001",
+  "still running",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/cancel": [
+  "await waiting: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:ABI/cleanup": [
+  "round 0",
+  "probe",
+  "one run",
+  "end",
+  "exit 0",
+  "round 1",
+  "probe",
+  "one run",
+  "end",
+  "exit 0",
+  "round 2",
+  "probe",
+  "one run",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/bad-layout": [
+  "control: accepted",
+  "empty: refused",
+  "garbage: refused",
+  "header: refused",
+  "magic: refused",
+  "offset: refused"
+ ],
+ "M-ARM:ABI/missing-capability": [
+  "refused"
  ]
 }

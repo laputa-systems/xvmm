@@ -2,6 +2,7 @@
 
 use cases.abi
 use cases.api
+use cases.arm64
 use cases.blk
 use cases.boot_x86
 use cases.cfg
@@ -22,6 +23,7 @@ use guest
 ## one platform has no profile; the others start with U:.
 export proc play(id: Str, kit: guest.Kit) -> Result[Str, Error] {
   if id.starts_with("U:") { return modules.play(id[2..].split("/")[0], id.split("/")[1], kit) }
+  if id.starts_with("M-ARM:") { return arm64.play(id[6..].split("/")[0], id.split("/")[1], kit) }
   let family = id.split("/")[0]
   let name = id.split("/")[1]
   match family {
