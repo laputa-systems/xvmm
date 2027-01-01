@@ -292,5 +292,13 @@
 "M-ARM:CFG/unknown": {"source":"contract","transcript":["control: accepted","machine field: refused","boot field: refused","drive: accepted","drive field: refused","--unknown: exit 153, output true","word: exit 153, output true","--api-sock: exit 153, output true","-x: exit 153, output true"]},
 "M-ARM:CFG/missing": {"source":"contract","transcript":["control: accepted","everything: refused","boot source: refused","machine: accepted","drives: refused","kernel path: refused","processors: refused","memory: refused","drive ID: refused","drive path: refused",": refused, output true","--config-file: exit 153, output true"],"hosts":{"darwin-arm64":["control: accepted","everything: refused","boot source: refused","machine: accepted","drives: refused","kernel path: refused","processors: refused","memory: refused","drive ID: refused","drive path: refused",": exit 152, output true","--config-file: exit 153, output true"]}},
 "M-ARM:BOOT-ARM/hvf-linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
+"M-ARM:BOOT-ARM/dtb": {"source":"contract","transcript":["await Machine model: linux,dummy-virt: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/kernel": {"source":"contract","transcript":["await Linux version 6.1.155+: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/gic": {"source":"contract","transcript":["await GICv3: CPU1: found redistributor 1 region 0:0x000000003e010000: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/timer": {"source":"contract","transcript":["await arch_timer: cp15 timer(s) running at 24.00MHz (virt).: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/serial": {"source":"contract","transcript":["await printk: console [ttyS0] enabled: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/smp": {"source":"contract","transcript":["await smp: Brought up 1 node, 2 CPUs: ok","signal TERM","exit 143"]},
+"M-ARM:BOOT-ARM/initramfs": {"source":"contract","transcript":["await Run /init as init process: ok","exit 0"]},
+"M-ARM:BOOT-ARM/shutdown": {"source":"contract","transcript":["await reboot: Power down: ok","exit 0"]},
 "M-ARM:BOOT-ARM/invalid": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused"]}
 }}

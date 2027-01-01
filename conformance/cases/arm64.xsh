@@ -13,6 +13,15 @@
 ##! API socket and ends with a host error (the transcript line "refused"), while
 ##! the arm64 monitor refuses the API socket as unsupported and exits 152. The
 ##! contract keeps the Linux transcript; hosts.darwin-arm64 records "exit 152".
+##!
+##! The BOOT-ARM dtb, kernel, gic, timer, serial, smp, initramfs and shutdown
+##! transcripts are the board's own contract frozen from the Hypervisor.framework
+##! run on Apple Silicon: each waits for one line of the pinned 6.1.155 kernel
+##! log (device tree model, version, GICv3 redistributor of CPU1, architected
+##! timer, 8250 console, SMP bring-up, initramfs /init, PSCI power-off) and
+##! stops the monitor with TERM or lets the power-off end the run. The GIC and
+##! timer addresses come from this board's device tree, so QEMU virt is not a
+##! witness for them.
 
 use arm
 use guest
@@ -72,6 +81,31 @@ proc boot(kit: guest.Kit) -> Result[Str] {
   ))?
   defer session.close(running)?
   Ok(session.play(running, [session.Await("xvmm init"), session.Finish(20000)])?.join("\n"))
+}
+
+# Boots the pinned arm64 kernel on the board and waits for one line of its
+# kernel log: the board's device tree, GICv3, architected timer, serial console
+# and SMP as Linux discovers them. Then the monitor is stopped with TERM.
+proc kernel_log(kit: guest.Kit, line: Str) -> Result[Str, Error] {
+  (kit.files / "vmlinux-6.1.155.aarch64").copy(to: kit.dir / "kernel")
+  let running = guest.start(kit, guest.Machine(
+    vcpus: 2, memory: 256, kernel: "kernel", arguments: "console=ttyS0 panic=-1",
+  ))?
+  defer session.close(running)?
+  Ok(session.play(running, [session.Await(line), session.Interrupt("TERM"), session.Finish(3000)])?.join("\n"))
+}
+
+# Boots the pinned arm64 kernel with the arm64 initramfs on the board and waits
+# for one line of the boot; the init powers the machine off, so the run ends
+# with its exit status.
+proc kernel_init(kit: guest.Kit, line: Str) -> Result[Str, Error] {
+  (kit.files / "vmlinux-6.1.155.aarch64").copy(to: kit.dir / "kernel")
+  (kit.files / "arm64-initramfs.cpio").copy(to: kit.dir / "initrd")
+  let running = guest.start(kit, guest.Machine(
+    vcpus: 2, memory: 256, kernel: "kernel", initrd: "initrd", arguments: "console=ttyS0 panic=-1 rdinit=/init",
+  ))?
+  defer session.close(running)?
+  Ok(session.play(running, [session.Await(line), session.Finish(20000)])?.join("\n"))
 }
 
 # Kernels that must be refused, after the control probe image that runs.
@@ -204,6 +238,14 @@ export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
   if family == "BOOT-ARM" {
     match name {
       "hvf-linux" => { return boot(kit) }
+      "dtb" => { return kernel_log(kit, "Machine model: linux,dummy-virt") }
+      "kernel" => { return kernel_log(kit, "Linux version 6.1.155+") }
+      "gic" => { return kernel_log(kit, "GICv3: CPU1: found redistributor 1 region 0:0x000000003e010000") }
+      "timer" => { return kernel_log(kit, "arch_timer: cp15 timer(s) running at 24.00MHz (virt).") }
+      "serial" => { return kernel_log(kit, "printk: console [ttyS0] enabled") }
+      "smp" => { return kernel_log(kit, "smp: Brought up 1 node, 2 CPUs") }
+      "initramfs" => { return kernel_init(kit, "Run /init as init process") }
+      "shutdown" => { return kernel_init(kit, "reboot: Power down") }
       "invalid" => { return invalid_kernel(kit) }
       else => { fail f"no arm64 case {family}/{name}" }
     }

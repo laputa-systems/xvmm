@@ -1,13 +1,5 @@
 {
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
-  "M-ARM:BOOT-ARM/dtb": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/kernel": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/initramfs": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/gic": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/timer": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/serial": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/smp": "no M-ARM BOOT-ARM case script yet",
-  "M-ARM:BOOT-ARM/shutdown": "no M-ARM BOOT-ARM case script yet",
   "M-ARM:BOOT-ARM/hvf-devices": "no M-ARM BOOT-ARM case script yet",
   "M-ARM:CFG/api-sock": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
   "M-ARM:CFG/id": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",

@@ -1140,6 +1140,44 @@
   "await xvmm init: ok",
   "exit 0"
  ],
+ "M-ARM:BOOT-ARM/dtb": [
+  "await Machine model: linux,dummy-virt: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/kernel": [
+  "await Linux version 6.1.155+: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/gic": [
+  "await GICv3: CPU1: found redistributor 1 region 0:0x000000003e010000: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/timer": [
+  "await arch_timer: cp15 timer(s) running at 24.00MHz (virt).: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/serial": [
+  "await printk: console [ttyS0] enabled: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/smp": [
+  "await smp: Brought up 1 node, 2 CPUs: ok",
+  "signal TERM",
+  "exit 143"
+ ],
+ "M-ARM:BOOT-ARM/initramfs": [
+  "await Run /init as init process: ok",
+  "exit 0"
+ ],
+ "M-ARM:BOOT-ARM/shutdown": [
+  "await reboot: Power down: ok",
+  "exit 0"
+ ],
  "M-ARM:BOOT-ARM/invalid": [
   "control: accepted",
   "empty: refused",
