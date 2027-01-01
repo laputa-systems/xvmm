@@ -28,5 +28,15 @@
     "url": null,
     "size": 1709,
     "sha256": "10de9aefe5b20cb528cd5b579b50fdfcddfb75bb9db2597e663b24d771c063f9"
+  },
+  "vmlinux-6.1.155.aarch64": {
+    "url": "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/aarch64/vmlinux-6.1.155",
+    "size": 17111552,
+    "sha256": "e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"
+  },
+  "arm64-initramfs.cpio": {
+    "url": null,
+    "size": 684,
+    "sha256": "da17ba84bd067f7be9d6c3723dce25ef6f5758a94e519be416dd475b430aa235"
   }
 }

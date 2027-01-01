@@ -1,4 +1,17 @@
 {
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
-  "M-ARM:": "XSH has no Hypervisor.framework interface yet"
+  "M-ARM:ABI/interrupt": "the M-ARM interrupt case needs the monitor's GIC timer path",
+  "M-ARM:ABI/entitlement-refusal": "the entitlement refusal case needs a runtime without the hypervisor entitlement",
+  "M-ARM:BOOT-ARM/": "no M-ARM case script yet",
+  "M-ARM:CFG/": "no M-ARM case script yet",
+  "M-ARM:API/": "no M-ARM case script yet",
+  "M-ARM:RAM/": "no M-ARM case script yet",
+  "M-ARM:VQ/": "no M-ARM case script yet",
+  "M-ARM:IRQ/": "no M-ARM case script yet",
+  "M-ARM:BLK/": "no M-ARM case script yet",
+  "M-ARM:NET/": "no M-ARM case script yet",
+  "M-ARM:VSOCK/": "no M-ARM case script yet",
+  "M-ARM:SNAP/": "no M-ARM case script yet",
+  "M-ARM:SEC/": "no M-ARM case script yet",
+  "M-ARM:PROVENANCE/": "no M-ARM case script yet"
 }
