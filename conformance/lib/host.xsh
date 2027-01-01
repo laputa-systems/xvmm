@@ -42,7 +42,11 @@ export proc perform(home: Path, tree: Path, script: Str, words: List[Str]) -> Re
     let _ = fs.copy_tree(tree / "src", stage / "candidate/src")
     let archive = stage / "stage.tar"
     env ({COPYFILE_DISABLE: "1"}) { run tar -C $stage --format=ustar -cf $archive conformance candidate }
-    let line = [runtime(home)?, script, @words]
+    # The remote host has its own class, so it uses that class's pinned runtime
+    # path rather than the one of the host that started the run.
+    let line = if let host = env.get("XVMM_KVM_HOST") ?? null {
+      [runtime_for(home, "linux-x86_64")?, script, @words]
+    } else { [runtime(home)?, script, @words] }
     let shell = if let host = env.get("XVMM_KVM_HOST") ?? null {
       let quoted = [f"'{word}'" for word in line].join(" ")
       ["ssh", "-o", "BatchMode=yes", host, f"sh -c '{PERFORM.replace("'", with: "'\\''")}' sh {quoted}"]

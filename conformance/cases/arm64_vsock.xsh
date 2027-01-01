@@ -1,7 +1,11 @@
 ##! The socket device on the AArch64 board: streams between guest ports and Unix
 ##! sockets. The same scenarios as VSOCK on x86 with the arm64 guest addresses
-##! and the board's virtio-mmio window and GIC line 34; the snapshot case needs
-##! snapshots, which the arm64 monitor does not offer yet.
+##! and the board's virtio-mmio window and GIC line 34; the transcripts are the
+##! arm64 board's contract (the x86 operation indices differ). The backpressure
+##! case has the guest wait for the far end to read the guest's data before it
+##! asks for the credit report: macOS's Unix socket buffer is smaller than the
+##! 12 KiB, so without that wait the reported taken count depends on timing.
+##! The snapshot case needs snapshots, which the arm64 monitor does not offer yet.
 
 use arm
 use guest
@@ -191,12 +195,19 @@ proc backpressure(kit: guest.Kit) -> Result[Str] {
     @socket.send(2, socket.Packet(kind: socket.CREDIT, room: 4096, taken: 4096))?, @socket.received(4), socket.check(4, data[4096..8192]), @socket.received(5),
     @socket.send(3, socket.Packet(kind: socket.CREDIT, room: 4096, taken: 8192))?, @socket.received(6), socket.check(6, data[8192..]),
     probe.say("other way"), @socket.send(4, socket.Packet(kind: socket.DATA, data: data, room: 65536, taken: 12288))?,
-    @socket.send(5, socket.Packet(kind: 7, room: 65536, taken: 12288))?, @socket.received(7), @socket.received(8), socket.taken(8),
+    # The host's Unix socket buffer on Apple Silicon is smaller than the 12 KiB,
+    # so how much of the guest's data the host reports as taken depends on when
+    # the far end reads. The guest waits for the far end to read it all (a byte
+    # from the console) before asking for the credit report, so the taken count
+    # is deterministic.
+    arm.uart_read(), @socket.send(5, socket.Packet(kind: 7, room: 65536, taken: 12288))?, @socket.received(7), @socket.received(8), socket.taken(8),
   ])?
   guard let fd = answer(listener)? else { fail "the monitor did not connect" }
   unix.write_all_fd(fd, data)
   var lines = session.play(running, [session.Await("other way")])?
-  lines += [exactly(fd, data)?, guest.finish(running)?]
+  lines += [exactly(fd, data)?]
+  let _ = session.play(running, [session.Type("x")])?
+  lines += [guest.finish(running)?]
   unix.close_fd(fd)
   Ok(lines.join("\n"))
 }

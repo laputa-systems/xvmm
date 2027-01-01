@@ -92,16 +92,83 @@ pure darwin_bind(subject: Subject, sandbox: Str) -> Str {
   out
 }
 
+# The directories that hold the evaluator's own files: the directory of the
+# script that runs and every module directory of the process that holds the
+# frozen expectations.
+proc evaluator_dirs() -> Result[List[Str], Error] {
+  var dirs = [process.script_path()?.resolve()?.parent().display()]
+  for part in (env.get("XSH_MODULE_PATH") ?? "").split(":") {
+    if part == "" { continue }
+    let dir = fp"{part}"
+    if (dir / "expected.json").exists()? {
+      let real = dir.resolve()?.display()
+      if real not in dirs { dirs += [real] }
+    }
+  }
+  Ok(dirs)
+}
+
+# The Seatbelt profile of a monitor on Apple Silicon: it reads its case
+# directory, the runtime and source it is bound to and the evaluator's unit
+# scripts; writes only in the case directory; runs no program but the runtime;
+# and has no network unless the run grants one. macOS has no bubblewrap, so
+# this rule set stands in for the sandbox there.
+proc sandbox_profile(subject: Subject, dir: Path, homes: List[Str], allowance: Allowance) -> Result[Str, Error] {
+  let runtime = fp"{subject.binds[0]}".resolve()?
+  let source = fp"{subject.binds[2]}".resolve()?
+  let work = dir.resolve()?
+  let home = fp"{env.get("HOME")?}"
+  var lines = [
+    "(version 1)",
+    "(allow default)",
+    "(deny process-exec)",
+    f"(allow process-exec (literal \"{runtime.display()}\"))",
+    "(deny file-write*)",
+    f"(allow file-write* (subpath \"{work.display()}\"))",
+    "(allow file-write* (literal \"/dev/null\"))",
+  ]
+  # Local Unix sockets stay reachable: the monitor binds its API and vsock
+  # listeners anywhere, and the vsock cases have it connect to the harness
+  # listener inside its case directory. Anything over the network stack is
+  # denied.
+  if !allowance.network {
+    lines += [
+      "(deny network*)",
+      "(allow network-bind (local unix))",
+      f"(allow network-outbound (local unix (subpath \"{work.display()}\")))",
+    ]
+  }
+  lines += [
+    f"(deny file-read* (subpath \"{home / ".cache/xvmm"}\"))",
+    f"(deny file-read* (subpath \"{home / ".local/state/xvmm"}\"))",
+  ]
+  for entry in homes { lines += [f"(deny file-read* (subpath \"{entry}\"))"] }
+  lines += [
+    f"(allow file-read* (subpath \"{runtime.parent().display()}\"))",
+    f"(allow file-read* (subpath \"{source.display()}\"))",
+    f"(allow file-read* (subpath \"{work.display()}\"))",
+  ]
+  for entry in homes {
+    let units = fp"{entry}" / "units"
+    if units.exists()? { lines += [f"(allow file-read* (subpath \"{units.display()}\"))"] }
+  }
+  Ok(lines.join("\n"))
+}
+
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
-## Apple Silicon has no bubblewrap: there the monitor runs directly with the
-## runtime and sources the subject names in its binds.
+## Apple Silicon has no bubblewrap: there the monitor runs under a Seatbelt
+## profile that reaches only its case directory, its binds and the evaluator's
+## unit scripts, with the runtime and sources the subject names in its binds.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}, shared: Path? = null, prefix: List[Str] = []) -> Result[Session, Error] {
   if evidence.host()? == "darwin-arm64" {
     let runtime = subject.binds[0]
     let modules = [darwin_bind(subject, part) for part in subject.modules.split(":")].join(":")
     let program = [darwin_bind(subject, part) for part in subject.program[1..]]
-    let line = ["/usr/bin/env", f"XSH_MODULE_PATH={modules}", runtime, @program, @words]
-    return enclosed(dir, [@prefix, @line])
+    let homes = evaluator_dirs()?
+    let profile = sandbox_profile(subject, dir, homes, allowance)?
+    let line = ["/usr/bin/sandbox-exec", "-p", profile, runtime, @program, @words]
+    let opened = env ({XSH_MODULE_PATH: modules}) { enclosed(dir, [@prefix, @line])? }?
+    return Ok(opened)
   }
   let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance, shared)?]
   if allowance.network {

@@ -137,4 +137,11 @@ proc row(id: Str) -> Result[Row] {
 }
 
 if focus != "" and focus in results { eprint (if results[focus].failure == "" { results[focus].transcript } else { results[focus].failure }) }
+# The derived signed copy must still be the one that was graded.
+if let digest = monitor.derived {
+  if hash.sha256(fp"{monitor.path}")?.hex() != digest {
+    eprint f"the signed monitor {monitor.path} changed while grading"
+    exit 2
+  }
+}
 print (json.encode({version: 1, evaluator: digest_of(sources)?, corpus: digest_of(corpus)?, subject: head, derived: derived, cases: [row(id)? for id in ids]})?)

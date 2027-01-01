@@ -69,24 +69,24 @@ export proc monitor(home: Path) -> Result[Monitor, Error] {
   let binary = applet.current_exe()?
   fail f"run this with the pinned runtime, a build of XSH {pin.commit}" unless hash.sha256(binary)?.hex() == pin.sha256
   if host()? != "darwin-arm64" { return Ok(Monitor(path: binary.display())) }
+  # A fresh copy is signed on every run: an existing cached copy is never
+  # trusted, so its digest is always the copy that signed for this report.
   let key = hash.sha256(bytes.from_text(f"{host()?} {ENTITLEMENT}")).hex()[..8]
   let cache = fp"{env.get("HOME")?}/.cache/xvmm/signed-{pin.sha256[..16]}-{key}"
   let entitlement = cache / "entitlements.plist"
   let signed = cache / "xsh"
-  if !signed.exists()? {
-    cache.mkdir(parents: true)
-    entitlement.write(ENTITLEMENT)?
-    let staging = cache / "xsh.part"
-    binary.copy(to: staging, overwrite: true)?
-    staging.chmod(0o755)?
-    let argv = [@SIGNING, entitlement.display(), staging.display()]
-    let done = run.capture --text --timeout=30s @argv
-    fail f"codesign could not sign the runtime copy: {done.stderr}" unless done.status.ok
-    staging.rename(to: signed, overwrite: true)?
-    let digest = hash.sha256(signed)?.hex()
-    (cache / "xsh.sha256").write(f"{digest}\n")?
-  }
-  Ok(Monitor(path: signed.display(), derived: hash.sha256(signed)?.hex()))
+  cache.mkdir(parents: true)
+  entitlement.write(ENTITLEMENT)?
+  let staging = cache / "xsh.part"
+  binary.copy(to: staging, overwrite: true)?
+  staging.chmod(0o755)?
+  let argv = [@SIGNING, entitlement.display(), staging.display()]
+  let done = run.capture --text --timeout=30s @argv
+  fail f"codesign could not sign the runtime copy: {done.stderr}" unless done.status.ok
+  staging.rename(to: signed, overwrite: true)?
+  let digest = hash.sha256(signed)?.hex()
+  (cache / "xsh.sha256").write(f"{digest}\n")?
+  Ok(Monitor(path: signed.display(), derived: digest))
 }
 
 ## The host class that grades a case profile; empty when no host grades it yet.

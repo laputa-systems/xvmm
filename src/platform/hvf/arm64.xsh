@@ -460,45 +460,64 @@ proc build(described: machine.Machine) -> Result[Board, Error] {
     return Err(errors.VmmError.Invalid(f"memory size {described.memory} bytes"))
   }
   let ram = layout.memory(p".", size)?
-  let slots = open_slots(described)?
+  let slots = match open_slots(described) {
+    Ok(opened) => opened
+    Err(problem) => {
+      let _ = guest.release(ram)
+      return Err(problem)
+    }
+  }
   let bus = [transport.fresh(devices.type_number(slot.model), devices.features(slot.model), devices.queue_count(slot.model)) for slot in slots]
-  let built = try {
-  let vm = hvf.create()?
-  hvf.map_memory(vm, ram.map, 0, size, layout.RAM_BASE)?
-  hvf.create_gic(vm, described.vcpus)?
-  let kernel = fs.open_file(boot.kernel, writable: false)?
-  defer kernel.close()?
-  let placed = image.load(kernel, ram)?
-  var initrd_start = 0
-  var initrd_size = 0
-  if let path = boot.initrd {
-    let file = fs.open_file(path, writable: false)?
-    defer file.close()?
-    let length = file.size()?
-    let rounded = (length + 4095) / 4096 * 4096
-    let start = layout.fdt_address(size) - rounded
-    if start < placed.end { return Err(errors.VmmError.Invalid("the initrd does not fit below the device tree")) }
-    store_file(file, ram, start, length)?
-    initrd_start = start
-    initrd_size = length
-  }
-  let fdt = layout.fdt_address(size)
-  let tree = board.encode(described.vcpus, size, boot.arguments, initrd_start, initrd_size, devices: slots.len())?
-  guest.write(ram, fdt, tree)?
+  var vm: hvf.Vm? = null
+  var vcpus: List[hvf.Vcpu] = []
   var cpus: List[Cpu] = []
-  for index in range(described.vcpus) {
-    let vcpu = hvf.add_vcpu(vm)?
-    cpus += [prepare(vcpu, index, placed.entry, fdt)?]
-  }
-  Board(vm:, memory: ram, uart: uart.Uart(), cpus:, slots:, bus:)
+  let built = try {
+    let created = hvf.create()?
+    vm = created
+    hvf.map_memory(created, ram.map, 0, size, layout.RAM_BASE)?
+    hvf.create_gic(created, described.vcpus)?
+    let kernel = fs.open_file(boot.kernel, writable: false)?
+    defer kernel.close()?
+    let placed = image.load(kernel, ram)?
+    var initrd_start = 0
+    var initrd_size = 0
+    if let path = boot.initrd {
+      let file = fs.open_file(path, writable: false)?
+      defer file.close()?
+      let length = file.size()?
+      let rounded = (length + 4095) / 4096 * 4096
+      let start = layout.fdt_address(size) - rounded
+      if start < placed.end { Err(errors.VmmError.Invalid("the initrd does not fit below the device tree"))? }
+      store_file(file, ram, start, length)?
+      initrd_start = start
+      initrd_size = length
+    }
+    let fdt = layout.fdt_address(size)
+    let tree = board.encode(described.vcpus, size, boot.arguments, initrd_start, initrd_size, devices: slots.len())?
+    guest.write(ram, fdt, tree)?
+    for index in range(described.vcpus) {
+      let vcpu = hvf.add_vcpu(created)?
+      vcpus += [vcpu]
+      cpus += [prepare(vcpu, index, placed.entry, fdt)?]
+    }
+    Board(vm: created, memory: ram, uart: uart.Uart(), cpus: cpus, slots: slots, bus: bus)
   }
   match built {
     Ok(board) => Ok(board)
     Err(problem) => {
+      # A failed Start leaves the monitor alive, so everything built so far is
+      # released here in reverse ownership order.
       var cleanup: List[Error] = []
+      for vcpu in vcpus {
+        if let Err(failure) = hvf.destroy_vcpu(vcpu) { cleanup += [failure] }
+      }
+      if let created = vm {
+        if let Err(failure) = hvf.destroy(created) { cleanup += [failure] }
+      }
       for slot in slots {
         if let Err(failure) = devices.close(slot.model) { cleanup += [failure] }
       }
+      if let Err(failure) = guest.release(ram) { cleanup += [failure] }
       if cleanup.is_empty() { return Err(problem) }
       Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
     }

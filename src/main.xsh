@@ -98,14 +98,20 @@ proc close_open(number: Int) -> Result[Unit, Error] {
 }
 
 proc close_inherited() -> Result[Unit, Error] {
-  let entries = fs.children(p"/proc/self/fd")?
   var numbers: List[Int] = []
-  for entry in entries {
-    let name = entry.path.display().split("/")[-1]
-    match name.parse_int() {
-      Ok(number) => if number > 2 { numbers += [number] }
-      else => {}
+  # Apple Silicon has no /proc: every descriptor number above the standard
+  # streams is inspected instead, and one that is absent is skipped.
+  match fs.children(p"/proc/self/fd") {
+    Ok(entries) => {
+      for entry in entries {
+        let name = entry.path.display().split("/")[-1]
+        match name.parse_int() {
+          Ok(number) => if number > 2 { numbers += [number] }
+          else => {}
+        }
+      }
     }
+    Err(_) => { for number in range(3, 4096) { numbers += [number] } }
   }
   let settled = numbers |> par-map(jobs: 2, settle: true) { |number| close_open(number)? } |> collect
   for item in settled { let _ = item? }
@@ -114,14 +120,11 @@ proc close_inherited() -> Result[Unit, Error] {
 
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
-# Apple Silicon has no /proc and no inherited-descriptor list to close.
-let darwin = system.uname()?.sysname == "Darwin"
-if ! darwin {
-  if let Err(problem) = close_inherited() {
-    eprint f"xvmm: {problem.message}"
-    exit FAILED
-  }
+if let Err(problem) = close_inherited() {
+  eprint f"xvmm: {problem.message}"
+  exit FAILED
 }
+let darwin = system.uname()?.sysname == "Darwin"
 let options = match arguments.parse(args) {
   Ok(options) => options
   Err(problem) => {

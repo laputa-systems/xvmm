@@ -55,9 +55,11 @@
 ##!
 ##! The PROVENANCE cases frozen here (candidate, wrong, missing, hung,
 ##! recognition) run the AArch64 probe on the evaluator's own riddle and match
-##! the contract transcripts; runtime waits for the darwin pin form, exec-chain
-##! reads /proc and sysroot inspects an ELF, neither of which a macOS runtime
-##! has.
+##! the contract transcripts; runtime hashes the running binary against the
+##! unsigned darwin pin, and the darwin monitor runs an ad-hoc signed copy whose
+##! digest is derived evidence, so it stays blocked until a darwin-specific
+##! expectation exists; exec-chain reads /proc and sysroot inspects an ELF,
+##! neither of which a macOS runtime has.
 ##!
 ##! The IRQ cases are the arm64 board's own contract: the EL1 virtual timer
 ##! PPI 27 through the GICv3, the ns16550a console read and write, PSCI
