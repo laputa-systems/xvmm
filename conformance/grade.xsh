@@ -83,15 +83,21 @@ proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and 
 
 var results: Map[player.Played] = {}
 let deadline = begun + START_DEADLINE * SECOND
-# One pool, the consumer cases first: they are the slowest and the ordinary
-# cases fill the other workers. The Linux host grades 275 cases against the
-# controller's 300-second limit, so it runs sixteen at once; the Apple host
-# grades its 126 cases at six, since its sandboxed short commands allow 1.5
-# seconds to finish.
-let width = if here == "linux-x86_64" { 16 } else { 6 }
-let order = [@long, @ordinary]
-let pool = player.play(subject, files, [evidence.name(id) for id in order], jobs: width, deadline:)?
-for index in range(order.len()) { results[order[index]] = pool[index] }
+# The consumer cases keep their four-at-a-time cap (the grade's admission is
+# three GiB); the ordinary cases fill the remaining workers in parallel, twelve
+# on the Linux host and six on the Apple host, whose sandboxed short commands
+# allow 1.5 seconds to finish. The controller stops a grade after 300 seconds,
+# so the two pools run at once instead of one after the other.
+type Lane = {ids: List[Str], width: Int}
+let lanes = [Lane(ids: long, width: 4), Lane(ids: ordinary, width: if here == "linux-x86_64" { 12 } else { 6 })]
+let runs = lanes |> par-map(jobs: 2, settle: true) { |lane|
+  player.play(subject, files, [evidence.name(id) for id in lane.ids], jobs: lane.width, deadline:)?
+} |> collect
+for index in range(lanes.len()) {
+  let played = runs[index]?
+  let ids_of = lanes[index].ids
+  for at in range(ids_of.len()) { results[ids_of[at]] = played[at] }
+}
 
 # Frozen cases of the other grading host are played there, and their rows and
 # derived evidence come back.
