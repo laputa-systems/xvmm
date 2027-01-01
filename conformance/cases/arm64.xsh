@@ -9,6 +9,12 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The IRQ cases are the arm64 board's own contract: the EL1 virtual timer
+##! PPI 27 through the GICv3, the ns16550a console read and write, PSCI
+##! SYSTEM_OFF and the monitor's pause/resume, with transcripts frozen from the
+##! Hypervisor.framework run (the x86 IOAPIC/LAPIC and port-based probe does not
+##! apply).
+##!
 ##! The API cases frozen here need no device and no x86 probe operation: the
 ##! socket carrier, request grammar, machine description, pause/resume and the
 ##! refusals of features outside the contract; their transcripts equal the
@@ -394,8 +400,75 @@ proc api_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   }
 }
 
+# Serial input: bytes typed to the console are read back in order through the
+# UART's receive register.
+proc irq_typed(kit: guest.Kit) -> Result[Str] {
+  let secret = guest.nonce(12)?.hex()
+  guest.prepare_arm64(kit, [probe.say("ready"), @[arm.uart_read(ms: 10000) for _ in range(24)], arm.uart_read(ms: 200)])
+  let running = guest.start(kit, guest.Machine())?
+  let _ = session.play(running, [session.Await("ready"), session.Type(secret)])?
+  let shown = guest.finish(running)?
+  return Ok(shown) unless shown.ends_with("exit 0") and "=" in shown
+  let got = [line.split("=")[1] for line in shown.split("\n") |> where { "=" in . } |> collect]
+  let bytes_seen = [text for text in got if text not in ["ok", "timeout"]]
+  let same = bytes_seen.join("") == bytes.from_text(secret).hex()
+  Ok(f"received {bytes_seen.len()} in order {same}\nlast {got[-1]}")
+}
+
+proc irq_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
+  match name {
+    # One timer delivery, then none: the one-shot timer stops itself in the handler.
+    "delivery" => guest.play_arm64(kit, [
+      arm.irq_count(), arm.timer(200000), arm.irq_wait(), arm.irq_count(), arm.timer(0), arm.irq_clear(), arm.irq_count(),
+    ])
+    # The interrupt is acknowledged on every delivery: after clearing the count,
+    # the periodic timer keeps being delivered to the guest.
+    "ack" => guest.play_arm64(kit, [
+      arm.irq_count(), arm.timer(200000, periodic: true), arm.irq_wait(count: 3), arm.irq_clear(), arm.irq_wait(count: 7),
+      arm.timer(0), arm.irq_clear(), probe.pause(20), arm.irq_count(),
+    ])
+    # The virtual counter advances across 50 periodic deliveries; stopping the
+    # timer leaves the count at zero.
+    "timer" => guest.play_arm64(kit, [
+      arm.counter(arm.SCRATCH), arm.timer(200000, periodic: true), arm.irq_wait(count: 50), arm.counter(arm.SCRATCH + 8),
+      probe.ordered(arm.SCRATCH, arm.SCRATCH + 8), probe.ordered(arm.SCRATCH + 8, arm.SCRATCH), arm.timer(0), probe.pause(10),
+      arm.irq_clear(), probe.pause(20), arm.irq_count(),
+    ])
+    "serial-in" => irq_typed(kit)
+    "serial-out" => {
+      let lines = [f"{index} {guest.nonce(24)?.hex()}" for index in range(100)]
+      let shown = guest.play_arm64(kit, [probe.say(line) for line in lines])?
+      let expected = "probe\n" + lines.join("\n") + "\nend\nexit 0"
+      Ok(f"complete {shown == expected}")
+    }
+    # PSCI SYSTEM_OFF ends the machine with status 0 while the periodic timer runs.
+    "shutdown" => guest.play_arm64(kit, [arm.timer(10000, periodic: true), arm.irq_wait(), probe.say("last"), arm.psci(arm.PSCI_SYSTEM_OFF)])
+    "cancel" => {
+      guest.prepare_arm64(kit, [
+        arm.timer(100000, periodic: true), arm.irq_wait(count: 5), probe.say("waiting"), arm.irq_wait(count: 1000000000, ms: 60000),
+      ])
+      let running = guest.start(kit, guest.Machine(vcpus: 2))?
+      defer session.close(running)?
+      Ok(session.play(running, [session.Await("waiting"), session.Interrupt("KILL"), session.Finish(3000)])?.join("\n"))
+    }
+    # Pause stops the processors; after resume the periodic timer wakes the guest again.
+    "pause-wakeup" => {
+      guest.prepare_arm64(kit, [
+        arm.timer(200000, periodic: true), arm.irq_wait(count: 3), probe.say("ready"), arm.irq_wait(count: 100, ms: 20000),
+        probe.say("woken"),
+      ])
+      guest.perform(guest.serve(kit)?, [
+        session.put("/boot-source", guest.boot_body(guest.Machine())?), session.start(), session.Await("ready"),
+        guest.suspend(), session.Type("k"), session.Absent("woken"), guest.proceed(), session.Await("woken"),
+      ])
+    }
+    else => { fail f"no arm64 case IRQ/{name}" }
+  }
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "IRQ" { return irq_play(kit, name) }
   if family == "API" { return api_play(kit, name) }
   if family == "CFG" { return cfg_play(kit, name) }
   if family == "BOOT-ARM" {

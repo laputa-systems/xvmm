@@ -1453,6 +1453,67 @@
   "end",
   "exit 0"
  ],
+ "M-ARM:IRQ/delivery": [
+  "probe",
+  "0=0",
+  "2=ok",
+  "3=1",
+  "6=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:IRQ/ack": [
+  "probe",
+  "0=0",
+  "2=ok",
+  "4=ok",
+  "8=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:IRQ/timer": [
+  "probe",
+  "2=ok",
+  "4=ok",
+  "5=bad",
+  "a=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:IRQ/serial-in": [
+  "received 24 in order true",
+  "last timeout"
+ ],
+ "M-ARM:IRQ/serial-out": [
+  "complete true"
+ ],
+ "M-ARM:IRQ/shutdown": [
+  "probe",
+  "1=ok",
+  "last",
+  "exit 0"
+ ],
+ "M-ARM:IRQ/cancel": [
+  "await waiting: ok",
+  "signal KILL",
+  "exit 137"
+ ],
+ "M-ARM:IRQ/pause-wakeup": [
+  "PUT /boot-source: 204",
+  "PUT /actions: 204",
+  "await ready: ok",
+  "PATCH /vm: 204",
+  "woken: not printed",
+  "PATCH /vm: 204",
+  "await woken: ok",
+  "probe",
+  "1=ok",
+  "ready",
+  "3=ok",
+  "woken",
+  "end",
+  "exit 0"
+ ],
  "M-ARM:API/refuse-uefi": [
   "PUT /boot-source: 400 {fault_message}",
   "PUT /firmware: 400 {fault_message}",
