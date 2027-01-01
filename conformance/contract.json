@@ -2828,6 +2828,11 @@
   "await xvmm init: ok",
   "exit 0"
  ],
+ "M-ARM:BOOT-ARM/hvf-devices": [
+  "await virtio_blk virtio0: [vda] 16 512-byte logical blocks: ok",
+  "await xvmm init: ok",
+  "exit 0"
+ ],
  "M-ARM:BOOT-ARM/dtb": [
   "await Machine model: linux,dummy-virt: ok",
   "signal TERM",

@@ -381,6 +381,7 @@
 "M-ARM:API/refuse-huge-pages": {"source":"contract","transcript":["PUT /machine-config: 400 {fault_message}","PUT /machine-config: 204","PUT /boot-source: 204","PUT /actions: 204","await ready: ok","probe","ready","1=78","key 0","end","exit 0"]},
 "M-ARM:API/refuse-passthrough": {"source":"contract","transcript":["PUT /device-passthrough/a: 400 {fault_message}","PUT /machine-config: 204","PUT /boot-source: 204","PUT /actions: 204","await ready: ok","probe","ready","1=78","key 0","end","exit 0"]},
 "M-ARM:BOOT-ARM/hvf-linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
+"M-ARM:BOOT-ARM/hvf-devices": {"source":"contract","transcript":["await virtio_blk virtio0: [vda] 16 512-byte logical blocks: ok","await xvmm init: ok","exit 0"]},
 "M-ARM:BOOT-ARM/dtb": {"source":"contract","transcript":["await Machine model: linux,dummy-virt: ok","signal TERM","exit 143"]},
 "M-ARM:BOOT-ARM/kernel": {"source":"contract","transcript":["await Linux version 6.1.155+: ok","signal TERM","exit 143"]},
 "M-ARM:BOOT-ARM/gic": {"source":"contract","transcript":["await GICv3: CPU1: found redistributor 1 region 0:0x000000003e010000: ok","signal TERM","exit 143"]},

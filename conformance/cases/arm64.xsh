@@ -66,6 +66,10 @@
 ##! Firecracker reference. API cases needing virtio, snapshots, CPUID or the
 ##! x86 probe memory report stay blocked.
 ##!
+##! BOOT-ARM hvf-devices boots the pinned kernel with the arm64 initramfs and an
+##! 8 KiB virtio-mmio disk: Linux binds the virtio block device from the board's
+##! device tree (16 512-byte blocks), the init runs and the machine powers off.
+##!
 ##! The BOOT-ARM dtb, kernel, gic, timer, serial, smp, initramfs and shutdown
 ##! transcripts are the board's own contract frozen from the Hypervisor.framework
 ##! run on Apple Silicon: each waits for one line of the pinned 6.1.155 kernel
@@ -166,6 +170,22 @@ proc kernel_init(kit: guest.Kit, line: Str) -> Result[Str, Error] {
   ))?
   defer session.close(running)?
   Ok(session.play(running, [session.Await(line), session.Finish(20000)])?.join("\n"))
+}
+
+# The pinned arm64 kernel with the arm64 initramfs and a virtio-mmio disk on the
+# board: Linux binds the virtio block device from the device tree, the init runs
+# and the machine powers off.
+proc hvf_devices(kit: guest.Kit) -> Result[Str, Error] {
+  (kit.files / "vmlinux-6.1.155.aarch64").copy(to: kit.dir / "kernel")
+  (kit.files / "arm64-initramfs.cpio").copy(to: kit.dir / "initrd")
+  (kit.dir / "disk").write(bytes.zero(8192)?)
+  let running = guest.start(kit, guest.Machine(
+    vcpus: 2, memory: 256, kernel: "kernel", initrd: "initrd", arguments: "console=ttyS0 panic=-1 rdinit=/init", disks: [guest.Disk()],
+  ))?
+  defer session.close(running)?
+  Ok(session.play(running, [
+    session.Await("virtio_blk virtio0: [vda] 16 512-byte logical blocks"), session.Await("xvmm init"), session.Finish(20000),
+  ])?.join("\n"))
 }
 
 # Kernels that must be refused, after the control probe image that runs.
@@ -743,6 +763,7 @@ export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
       "initramfs" => { return kernel_init(kit, "Run /init as init process") }
       "shutdown" => { return kernel_init(kit, "reboot: Power down") }
       "invalid" => { return invalid_kernel(kit) }
+      "hvf-devices" => { return hvf_devices(kit) }
       else => { fail f"no arm64 case {family}/{name}" }
     }
   }

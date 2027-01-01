@@ -1,6 +1,5 @@
 {
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
-  "M-ARM:BOOT-ARM/hvf-devices": "no M-ARM BOOT-ARM case script yet",
   "M-ARM:API/override": "the arm64 board has no snapshot or virtio block device yet",
   "M-ARM:API/create": "the arm64 monitor has no snapshot support yet",
   "M-ARM:API/load": "the arm64 monitor has no snapshot support yet",
