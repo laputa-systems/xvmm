@@ -49,8 +49,6 @@ export const RTC_GSI = 0
 export const MAX_VCPUS = 64
 ## The timer's timebase: 24 MHz.
 export const TIMEBASE = 24000000
-## The PSCI version the board reports: 0.2, as Firecracker's arm64 board does.
-export const PSCI_VERSION = 2
 
 ## Guest RAM ranges for a size: one range from RAM_BASE.
 export pure ranges(size: Int) -> List[guest.Range] {

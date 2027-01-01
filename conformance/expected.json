@@ -278,7 +278,7 @@
 "M-ARM:ABI/map": {"source":"contract","transcript":["probe","1=112233445566781c","2=44556678","4=00b2a100","6=ok","8=01","9=ok","end","exit 0"]},
 "M-ARM:ABI/registers": {"source":"contract","transcript":["probe","1=12345678","2=1","4=0","end","exit 0"]},
 "M-ARM:ABI/run": {"source":"contract","transcript":["probe","1=ok","2=<secret 0>","5=000000000000002a","5=0000000000000054","5=000000000000007e","5=00000000000000a8","5=00000000000000d2","5=00000000000000fc","end","exit 0"]},
-"M-ARM:ABI/exit": {"source":"contract","transcript":["probe","0=2","still running","end","exit 0"]},
+"M-ARM:ABI/exit": {"source":"contract","transcript":["probe","0=10001","still running","end","exit 0"]},
 "M-ARM:ABI/cancel": {"source":"contract","transcript":["await waiting: ok","signal TERM","exit 143"]},
 "M-ARM:ABI/cleanup": {"source":"contract","transcript":["round 0","probe","one run","end","exit 0","round 1","probe","one run","end","exit 0","round 2","probe","one run","end","exit 0"]},
 "M-ARM:ABI/bad-layout": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused","offset: refused"]},

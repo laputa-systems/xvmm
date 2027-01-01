@@ -17,7 +17,8 @@ export const UART = 1073750016
 export const PL011 = 150994944
 ## The script word's PL011 flag above the serial base.
 export const PL011_FLAG = 4294967296
-## The PSCI function identifier that reports the PSCI version.
+## The PSCI function identifier that reports the PSCI version: PSCI 1.1, 0x10001,
+## on both Linux KVM and the macOS reference.
 export const PSCI_VERSION = 2214592512
 ## The PSCI function identifier that turns the machine off.
 export const PSCI_SYSTEM_OFF = 2214592520
