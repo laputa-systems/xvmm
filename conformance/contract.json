@@ -1063,5 +1063,16 @@
  ],
  "M-ARM:ABI/missing-capability": [
   "refused"
+ ],
+ "M-ARM:BOOT-ARM/linux": [
+  "await xvmm init: ok",
+  "exit 0"
+ ],
+ "M-ARM:BOOT-ARM/invalid": [
+  "control: accepted",
+  "empty: refused",
+  "garbage: refused",
+  "header: refused",
+  "magic: refused"
  ]
 }

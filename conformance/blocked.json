@@ -2,7 +2,6 @@
   "L-ARM:": "no Linux arm64 KVM host grades this campaign yet",
   "M-ARM:ABI/interrupt": "the M-ARM interrupt case needs the monitor's GIC timer path",
   "M-ARM:ABI/entitlement-refusal": "the entitlement refusal case needs a runtime without the hypervisor entitlement",
-  "M-ARM:BOOT-ARM/": "BOOT-ARM case scripts are written; their transcripts freeze once the monitor boots the arm64 kernel",
   "M-ARM:CFG/": "no M-ARM case script yet",
   "M-ARM:API/": "no M-ARM case script yet",
   "M-ARM:RAM/": "no M-ARM case script yet",

@@ -282,5 +282,7 @@
 "M-ARM:ABI/cancel": {"source":"contract","transcript":["await waiting: ok","signal TERM","exit 143"]},
 "M-ARM:ABI/cleanup": {"source":"contract","transcript":["round 0","probe","one run","end","exit 0","round 1","probe","one run","end","exit 0","round 2","probe","one run","end","exit 0"]},
 "M-ARM:ABI/bad-layout": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused","offset: refused"]},
-"M-ARM:ABI/missing-capability": {"source":"contract","transcript":["refused"]}
+"M-ARM:ABI/missing-capability": {"source":"contract","transcript":["refused"]},
+"M-ARM:BOOT-ARM/linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
+"M-ARM:BOOT-ARM/invalid": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused"]}
 }}
