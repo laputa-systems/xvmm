@@ -316,6 +316,10 @@ proc prepare(vcpu: hvf.Vcpu, index: Int, entry: Int, fdt: Int) -> Result[Cpu, Er
 # tree, GIC and the first processor. Every other processor waits for PSCI CPU_ON.
 proc build(described: machine.Machine) -> Result[Board, Error] {
   guard let boot = described.boot else { return Err(errors.VmmError.Invalid("no boot source")) }
+  # The arm64 board has no device models yet: refuse what it cannot give the guest.
+  if !described.drives.is_empty() { return Err(errors.VmmError.Unsupported("drives on Apple Silicon")) }
+  if !described.interfaces.is_empty() { return Err(errors.VmmError.Unsupported("network interfaces on Apple Silicon")) }
+  if described.vsock != null { return Err(errors.VmmError.Unsupported("vsock on Apple Silicon")) }
   let most = hvf.max_vcpus()?
   let limit = if most < layout.MAX_VCPUS { most } else { layout.MAX_VCPUS }
   if described.vcpus < 1 or described.vcpus > limit {
