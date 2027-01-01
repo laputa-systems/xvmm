@@ -80,14 +80,27 @@ proc arguments(subject: Subject, dir: Path, words: List[Str], allowance: Allowan
   ])
 }
 
+# A sandbox path as the host path its bind names, for the direct run on Apple
+# Silicon.
+pure darwin_bind(subject: Subject, sandbox: Str) -> Str {
+  var out = sandbox
+  for index in range(subject.binds.len() / 2) {
+    let host = subject.binds[2 * index]
+    let slot = subject.binds[2 * index + 1]
+    if out == slot { out = host } else if out.starts_with(f"{slot}/") { out = f"{host}{out[slot.byte_len()..]}" }
+  }
+  out
+}
+
 ## Starts a monitor with its files in dir. An earlier run in dir must have ended.
 ## Apple Silicon has no bubblewrap: there the monitor runs directly with the
 ## runtime and sources the subject names in its binds.
 export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allowance = {kvm: true, network: false}, shared: Path? = null, prefix: List[Str] = []) -> Result[Session, Error] {
   if evidence.host()? == "darwin-arm64" {
     let runtime = subject.binds[0]
-    let source = subject.binds[2]
-    let line = ["/usr/bin/env", f"XSH_MODULE_PATH={source}", runtime, f"{source}/main.xsh", "--", @words]
+    let modules = [darwin_bind(subject, part) for part in subject.modules.split(":")].join(":")
+    let program = [darwin_bind(subject, part) for part in subject.program[1..]]
+    let line = ["/usr/bin/env", f"XSH_MODULE_PATH={modules}", runtime, @program, @words]
     return enclosed(dir, [@prefix, @line])
   }
   let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance, shared)?]

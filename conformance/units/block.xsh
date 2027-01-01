@@ -221,6 +221,11 @@ match args[0] {
     short_headers(guard_io: true)
     print "short headers refused"
   }
+  # Without the seccomp guard, which only exists on Linux.
+  "short-headers" => {
+    short_headers()
+    print "short headers refused"
+  }
   "read" => reads()?
   "write" => writes()?
   "flush" => flush()?
