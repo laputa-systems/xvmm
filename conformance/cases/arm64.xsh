@@ -9,11 +9,6 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
-##! CFG/missing has the second host variant: with no arguments Linux tries its
-##! API socket and ends with a host error (the transcript line "refused"), while
-##! the arm64 monitor refuses the API socket as unsupported and exits 152. The
-##! contract keeps the Linux transcript; hosts.darwin-arm64 records "exit 152".
-##!
 ##! The BOOT-ARM dtb, kernel, gic, timer, serial, smp, initramfs and shutdown
 ##! transcripts are the board's own contract frozen from the Hypervisor.framework
 ##! run on Apple Silicon: each waits for one line of the pinned 6.1.155 kernel
@@ -188,8 +183,83 @@ proc cfg_files(kit: guest.Kit, texts: List[CfgText], words: List[Str] = []) -> R
   Ok(lines.join("\n"))
 }
 
+proc cfg_api_socket(kit: guest.Kit) -> Result[Str] {
+  let running = guest.serve(kit)?
+  let first = session.play(running, [session.get("/version")])?
+  let kind = (kit.dir / "api.sock").metadata()?.kind
+  let second = {...kit, dir: kit.dir / "second"}
+  second.dir.mkdir()
+  let elsewhere = guest.serve(second)?
+  let both = session.play(elsewhere, [session.get("/")])?
+  session.close(elsewhere)
+  session.close(running)
+  let again = cfg_command(kit, ["--api-sock", "api.sock"])?
+  Ok([@first, f"kind {kind}", @both, again, cfg_command(kit, ["--api-sock", "absent/api.sock"])?].join("\n"))
+}
+
+proc cfg_identity(kit: guest.Kit) -> Result[Str] {
+  let shown = collect {
+    for id in ["a", "Guest-7", "x".repeat(64)?] {
+      let running = guest.serve(kit, words: ["--id", id])?
+      yield @session.play(running, [session.get("/")])?
+      session.close(running)
+    }
+  }
+  let refused = cfg_commands(kit, [["--api-sock", "one.sock", "--id", id] for id in ["", "a b", "a_b", "../a", "x".repeat(65)?]])?
+  Ok([@shown, refused].join("\n"))
+}
+
+proc cfg_oversized(kit: guest.Kit) -> Result[Str] {
+  let padding = " ".repeat(60000)?
+  let body = f"{padding}{guest.machine_body(guest.Machine())}"
+  let normal = guest.perform(guest.serve(kit)?, [
+    session.put("/machine-config", body), session.put("/machine-config", body[30000..]), session.get("/machine-config"),
+  ], ms: 100)?
+  let small = guest.perform(guest.serve(kit, words: ["--http-api-max-payload-size", "100"])?, [
+    session.put("/machine-config", guest.machine_body(guest.Machine())), session.put("/machine-config", f"{body[59900..]}"), session.get("/version"),
+  ], ms: 100)?
+  Ok(f"{normal}\n{small}")
+}
+
+type CfgLog = {name: Str, words: List[Str], steps: List[session.Step]}
+
+# Where the monitor's own messages go. The messages themselves are free.
+proc cfg_logs(kit: guest.Kit, runs: List[CfgLog]) -> Result[Str] {
+  guest.prepare_arm64(kit, [probe.say("ready"), arm.uart_read(ms: 20000)])
+  let lines = collect {
+    for {name, words, steps} in runs {
+      (kit.dir / "log").write("")
+      let running = guest.serve(kit, words:)?
+      let shown = guest.perform(running, [@steps, @guest.configure(guest.Machine())?, session.start(), session.Await("ready"), session.start(), session.Type("x")])?
+      yield f"{name}\n{shown}\nlog {if (kit.dir / "log").read_text()? == "" { "empty" } else { "written" }}"
+    }
+  }
+  Ok(lines.join("\n"))
+}
+
+proc cfg_wrong_state(kit: guest.Kit) -> Result[Str] {
+  (kit.dir / "disk").write(bytes.zero(4096)?)
+  guest.prepare_arm64(kit, [probe.say("ready"), arm.uart_read(ms: 20000)])
+  let one = guest.Machine()
+  guest.perform(guest.serve(kit)?, [
+    guest.suspend(), guest.proceed(), guest.snapshot(), session.change("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"disk\"}"),
+    @guest.configure(one)?, session.start(), session.Await("ready"), session.put("/machine-config", guest.machine_body(one)),
+    session.change("/machine-config", "{\"vcpu_count\":2}"), session.put("/boot-source", guest.boot_body(one)?), session.put("/drives/disk", guest.drive_body(guest.Disk())?),
+    session.put("/vsock", "{\"guest_cid\":3,\"uds_path\":\"v.sock\"}"), session.put("/logger", "{\"level\":\"Info\"}"), guest.restore(), session.get("/machine-config"), session.Type("x"),
+  ])
+}
+
 proc cfg_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   match name {
+    "api-sock" => cfg_api_socket(kit)
+    "id" => cfg_identity(kit)
+    "oversized" => cfg_oversized(kit)
+    "logging" => cfg_logs(kit, [
+      {name: "file", words: ["--log-path", "log", "--level", "Info"], steps: []},
+      {name: "request", words: [], steps: [session.put("/logger", "{\"log_path\":\"log\",\"level\":\"Info\",\"show_level\":true,\"show_log_origin\":true}")]},
+      {name: "bad request", words: [], steps: [session.put("/logger", "{\"log_path\":\"absent/log\"}"), session.put("/logger", "{\"level\":\"Loud\"}"), session.put("/logger", "{\"extra\":1}")]},
+    ])
+    "wrong-state" => cfg_wrong_state(kit)
     "version" => cfg_commands(kit, [["--version"], ["--version", "--no-api"], ["--versions"], ["--help"]])
     "no-api" => {
       let shown = guest.play_arm64(kit, [probe.say("ran")])?
