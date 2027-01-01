@@ -523,6 +523,24 @@ proc quiesce(monitor: Monitor) -> Result[Monitor, Error] {
 }
 
 # Performs an effect of the API. Snapshots and drives are not on this board yet.
+# The board with the backing of a drive swapped: the new file is opened first,
+# the device line pulses for the configuration change and the generation moves.
+type Swapped = {board: Board, previous: block.Block}
+
+proc replace_drive(board: Board, id: Str, path: Path) -> Result[Swapped, Error] {
+  for index in range(board.slots.len()) {
+    if board.slots[index].id == id {
+      let previous = board.slots[index].model
+      let opened = block.open({...previous.drive, path})?
+      let bus = with_bus(board.bus, index, transport.reconfigured(board.bus[index]))
+      hvf.set_spi(board.vm, layout.virtio_intid(index), true)?
+      let changed = {...board, slots: with_slot(board.slots, index, opened), bus: bus, lines: [@board.lines, index]}
+      return Ok(Swapped(board: changed, previous: previous))
+    }
+  }
+  Err(errors.VmmError.Invalid(f"no drive {id}"))
+}
+
 proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, Error] {
   match effect {
     routes.Start => Ok({...monitor, board: build(monitor.control.machine)?})
@@ -531,7 +549,15 @@ proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, Error] 
     routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level, change.show_level, change.show_origin)?})
     routes.Create(_) => Err(errors.VmmError.Unsupported("snapshots on Apple Silicon"))
     routes.Load(_) => Err(errors.VmmError.Unsupported("snapshots on Apple Silicon"))
-    routes.ReplaceDrive(_) => Err(errors.VmmError.Unsupported("drives on Apple Silicon"))
+    routes.ReplaceDrive(change) => {
+      guard let machine = monitor.board else { return Err(errors.VmmError.State("the machine has not started")) }
+      let swapped = replace_drive(machine, change.id, change.path)?
+      if let Err(problem) = block.close(swapped.previous) {
+        log.cleanup(monitor.log, "closing retired backing", problem, "platform/hvf/arm64.xsh")
+      }
+      let drives = [if drive.id == change.id { {...drive, path: change.path} } else { drive } for drive in monitor.control.machine.drives]
+      Ok({...monitor, board: swapped.board, control: {...monitor.control, machine: {...monitor.control.machine, drives: drives}}})
+    }
   }
 }
 
