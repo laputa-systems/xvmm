@@ -198,6 +198,22 @@ harness):
   `track_dirty_pages: false`, load and resume, then shrink); network rule tests (direct,
   proxy/dnat, connect).
 
+## Smoke on sentry (2027-01-01)
+
+Downloaded `firecracker-macos-v1.19.0-2-aarch64.tgz` (1,800,514 bytes, SHA-256
+`3c3a2338d6d5bece3666db8a06f22a3c85c85d8ac7140c04312cf858b948a09a`, matching the published
+`.sha256`), the README's guest files (`vmlinux-6.18.56` 19,597,824 bytes, `ubuntu-24.04.squashfs`
+95,956,992 bytes from the Firecracker CI bucket `20261105-6ea6634994fa-0/aarch64`) and ran it on
+sentry (macOS 27.3.1, Apple Silicon) without building: the extracted `firecracker` binary
+(4,223,888 bytes, SHA-256 `e3864f94…`) is ad-hoc signed with the hypervisor entitlement and
+`hv_vm_create` succeeds. `--no-api --config-file vm.json` (2 vCPUs, 512 MiB, read-only squashfs,
+`init=/bin/bash`) reached the bash prompt in 0.123, 0.091 and 0.104 s over three cold starts
+(median 0.104 s). Through the API socket: InstanceStart to prompt 0.151 s; `PATCH /vm` Paused 204;
+`PUT /snapshot/create` Full with `track_dirty_pages: true` 0.57 s (state 8,384 bytes, memory file
+536,870,912 bytes); `PUT /snapshot/load` in a new process 0.007 s (204). That makes it a workable
+interim way to run Linux microVMs locally on Apple Silicon in place of smolvm for shell-level
+work; it is not the evaluator and has no bearing on parity scores.
+
 ## What translates into the XSH-native design
 
 - **Board**: `src/boot/arm64/layout.xsh` and `board.xsh` already use this layout (RAM
