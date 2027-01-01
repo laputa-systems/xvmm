@@ -26,6 +26,8 @@ _image:
 _start:
         adr     x19, script             // x19 = script block
         mov     sp, x19                 // stack grows down from the script
+        adr     x1, fdt_ptr             // the monitor passes the device tree in x0
+        str     x0, [x1]
         adr     x0, vectors             // EL1 IRQ vectors for the timer case
         msr     vbar_el1, x0
         isb
@@ -343,6 +345,8 @@ loop:
         b.eq    op_uart_read
         cmp     w0, #68
         b.eq    op_counter
+        cmp     w0, #24
+        b.eq    op_start_cpu
         cmp     w0, #11
         b.eq    op_irq_count
         cmp     w0, #12
@@ -480,11 +484,279 @@ op_check_zero:
         bl      report
         b       loop
 
+// INFO: what the monitor handed the guest in the device tree: the FDT magic,
+// the /chosen bootargs and initrd window and the /memory range, in that order.
 op_info:
+        adr     x1, fdt_ptr
+        ldr     x27, [x1]               // device tree address from x0 at entry
+        cbz     x27, info_none
+        ldr     w0, [x27]
+        rev     w0, w0
+        movz    w4, #0xfeed
+        movk    w4, #0xd00d, lsl #16
+        cmp     w0, w4
+        b.ne    info_none
+        adr     x1, info_state
+        stp     xzr, xzr, [x1]          // bootargs, initrd start
+        stp     xzr, xzr, [x1, #16]     // initrd end, memory address
+        str     xzr, [x1, #32]          // memory size
+        ldr     w5, [x27, #8]
+        rev     w5, w5
+        add     x28, x27, x5            // structure block
+        ldr     w5, [x27, #12]
+        rev     w5, w5
+        add     x15, x27, x5            // strings block
+        mov     x16, #0                 // inside a memory node: 0 none yet
+info_token:
+        ldr     w0, [x28]
+        rev     w0, w0
+        cmp     w0, #1
+        b.eq    info_node
+        cmp     w0, #2
+        b.eq    info_end_node
+        cmp     w0, #3
+        b.eq    info_prop
+        cmp     w0, #4
+        b.eq    info_nop
+        b       info_print              // END (9) or anything else
+info_nop:
+        add     x28, x28, #4
+        b       info_token
+info_node:
+        add     x28, x28, #4
+        mov     x16, #0
+1:      ldrb    w0, [x28], #1
+        cbnz    w0, 1b
+        add     x28, x28, #3
+        bic     x28, x28, #3
+        b       info_token
+info_end_node:
+        add     x28, x28, #4
+        mov     x16, #0
+        b       info_token
+info_prop:
+        ldr     w1, [x28, #4]
+        rev     w1, w1                  // property length
+        ldr     w2, [x28, #8]
+        rev     w2, w2                  // name offset
+        add     x3, x15, x2
+        add     x17, x28, #12           // property data
+        add     x4, x17, x1
+        add     x4, x4, #3
+        bic     x4, x4, #3
+        mov     x28, x4
+        adr     x0, p_bootargs
+        bl      streq
+        cbz     x0, ip_initrd_start
+        adr     x4, info_state
+        str     x17, [x4]
+        b       info_token
+ip_initrd_start:
+        adr     x0, p_initrd_start
+        bl      streq
+        cbz     x0, ip_initrd_end
+        bl      be_value
+        adr     x4, info_state
+        str     x0, [x4, #8]
+        b       info_token
+ip_initrd_end:
+        adr     x0, p_initrd_end
+        bl      streq
+        cbz     x0, ip_device_type
+        bl      be_value
+        adr     x4, info_state
+        str     x0, [x4, #16]
+        b       info_token
+ip_device_type:
+        adr     x0, p_device_type
+        bl      streq
+        cbz     x0, ip_reg
+        cmp     x1, #7
+        b.ne    info_token
+        adr     x0, p_memory
+        mov     x2, #0
+3:      ldrb    w3, [x17, x2]
+        ldrb    w4, [x0, x2]
+        cmp     w3, w4
+        b.ne    info_token
+        add     x2, x2, #1
+        cmp     x2, #7
+        b.lo    3b
+        mov     x16, #1
+        b       info_token
+ip_reg:
+        adr     x0, p_reg
+        bl      streq
+        cbz     x0, info_token
+        cmp     x16, #1
+        b.ne    info_token
+        cmp     x1, #16
+        b.ne    info_token
+        mov     x9, x17
+        mov     x1, #8
+        bl      be_value
+        adr     x6, info_state
+        str     x0, [x6, #24]
+        add     x17, x9, #8
+        mov     x1, #8
+        bl      be_value
+        adr     x6, info_state
+        str     x0, [x6, #32]
+        b       info_token
+info_print:
+        mov     x0, x22
+        bl      label
+        adr     x0, m_protocol_dtb
+        bl      puts
+        movz    x0, #0xfeed
+        movk    x0, #0xd00d, lsl #16
+        bl      put_num
+        bl      newline
+        mov     x0, x22
+        bl      label
+        adr     x0, m_command
+        bl      puts
+        adr     x4, info_state
+        ldr     x0, [x4]
+        cbz     x0, 1f
+        bl      put_q
+1:      bl      newline
+        mov     x0, x22
+        bl      label
+        adr     x0, m_initrd
+        bl      puts
+        adr     x4, info_state
+        ldr     x27, [x4, #8]           // initrd start
+        ldr     x28, [x4, #16]          // initrd end
+        subs    x28, x28, x27           // length
+        b.lo    info_initrd_zero
+        cbz     x28, info_initrd_zero
+        mov     x0, x28
+        bl      put_num
+        mov     w0, #0x20
+        bl      putc
+        mov     x0, x27
+        mov     x1, x28
+        bl      sum
+        bl      put_num
+        b       info_initrd_done
+info_initrd_zero:
+        mov     x0, #0
+        bl      put_num
+        mov     w0, #0x20
+        bl      putc
+        mov     x0, #0
+        bl      put_num
+info_initrd_done:
+        bl      newline
+        mov     x0, x22
+        bl      label
+        adr     x0, m_memory
+        bl      puts
+        adr     x4, info_state
+        ldr     x0, [x4, #24]
+        bl      put_num
+        mov     w0, #0x20
+        bl      putc
+        adr     x4, info_state
+        ldr     x0, [x4, #32]
+        bl      put_num
+        mov     w0, #0x20
+        bl      putc
+        mov     x0, #1
+        bl      put_num
+        bl      newline
+        b       loop
+info_none:
         mov     x0, x22
         adr     x1, m_arm64
         bl      report
         b       loop
+
+// streq: x0 = constant string, x3 = property name -> w0 = 1 when equal
+streq:
+        mov     x4, x0
+        mov     x5, x3
+1:      ldrb    w2, [x4], #1
+        ldrb    w6, [x5], #1
+        cmp     w2, w6
+        b.ne    2f
+        cbz     w2, 3f
+        b       1b
+3:      mov     w0, #1
+        ret
+2:      mov     w0, #0
+        ret
+
+// be_value: x17 = data, x1 = length -> x0 = the big-endian value. Read
+// byte by byte: with the MMU off memory is Device, where a multi-byte load
+// of an unaligned address faults.
+be_value:
+        mov     x0, #0
+        mov     x2, #0
+1:      cmp     x2, x1
+        b.hs    2f
+        ldrb    w3, [x17, x2]
+        lsl     x0, x0, #8
+        orr     x0, x0, x3
+        add     x2, x2, #1
+        b       1b
+2:      ret
+
+// put_q: x0 = NUL-terminated string, printable characters as they are and the
+// rest as dots, like the probe's quote.
+put_q:
+        stp     x29, x30, [sp, #-16]!
+        mov     x29, sp
+        mov     x7, x0
+1:      ldrb    w0, [x7], #1
+        cbz     w0, 2f
+        cmp     w0, #32
+        b.lo    3f
+        cmp     w0, #127
+        b.lo    4f
+3:      mov     w0, #46
+4:      bl      putc
+        b       1b
+2:      ldp     x29, x30, [sp], #16
+        ret
+
+// START_CPU: bring up processor a with PSCI CPU_ON and wait up to a second for
+// its entry to report ready.
+op_start_cpu:
+        adr     x1, cpu_ready
+        str     xzr, [x1]
+        movz    w0, #0x0003
+        movk    w0, #0xc400, lsl #16    // PSCI CPU_ON_64
+        mov     x1, x24                 // target affinity
+        adr     x2, cpu_entry
+        mov     x3, #0
+        hvc     #0
+        mrs     x6, cntfrq_el0
+        mrs     x7, cntvct_el0
+        add     x6, x6, x7
+        adr     x9, cpu_ready
+1:      ldr     x10, [x9]
+        cbnz    x10, 2f
+        mrs     x11, cntvct_el0
+        cmp     x11, x6
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+2:      mov     x0, x22
+        adr     x1, m_ok
+        bl      report
+        b       loop
+
+// The entry of a started processor: report ready and wait.
+cpu_entry:
+        adr     x1, cpu_ready
+        mov     x2, #1
+        str     x2, [x1]
+1:      wfi
+        b       1b
 
 op_repeat:
         movz    x4, #0x0001, lsl #16
@@ -906,11 +1178,24 @@ m_wrong:        .asciz "wrong"
 m_nonzero:      .asciz "nonzero"
 m_timeout:      .asciz "timeout"
 m_arm64:        .asciz "protocol arm64"
+m_protocol_dtb: .asciz "protocol dtb "
+m_command:      .asciz "command "
+m_initrd:       .asciz "initrd "
+m_memory:       .asciz "memory "
+p_bootargs:     .asciz "bootargs"
+p_initrd_start: .asciz "linux,initrd-start"
+p_initrd_end:   .asciz "linux,initrd-end"
+p_device_type:  .asciz "device_type"
+p_reg:          .asciz "reg"
+p_memory:       .asciz "memory"
 
         .balign 8
 timer_interval: .quad   0
 timer_mode:     .quad   0
 irq_counts:     .space  256 * 8
+fdt_ptr:        .quad   0
+cpu_ready:      .quad   0
+info_state:     .space  40              // bootargs, initrd start/end, memory addr/size
 
         .balign 2048
 vectors:

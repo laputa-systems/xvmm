@@ -64,6 +64,10 @@ export pure counter(address: Int) -> probe.Op { probe.Op(code: 68, a: address) }
 ## The interrupt id of the EL1 virtual timer, a PPI: 27.
 export const TIMER_INTID = 27
 
+## Starts processor id with PSCI CPU_ON and reports ok or timeout: the second
+## processor runs its entry, reports ready and waits.
+export pure start_cpu(id: Int) -> probe.Op { probe.Op(code: 24, a: id) }
+
 ## Arms the EL1 virtual timer for ticks of the 24 MHz counter after now;
 ## periodic repeats, and zero stops it.
 export pure timer(ticks: Int, periodic: Bool = false) -> probe.Op {
