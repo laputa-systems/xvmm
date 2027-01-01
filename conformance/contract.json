@@ -1514,6 +1514,28 @@
   "end",
   "exit 0"
  ],
+ "M-ARM:PROVENANCE/candidate": [
+  "candidate: accepted",
+  "mark shown true"
+ ],
+ "M-ARM:PROVENANCE/wrong": [
+  "candidate: accepted",
+  "impostor: rejected"
+ ],
+ "M-ARM:PROVENANCE/missing": [
+  "candidate: accepted",
+  "impostor: rejected"
+ ],
+ "M-ARM:PROVENANCE/hung": [
+  "candidate: accepted",
+  "impostor: rejected"
+ ],
+ "M-ARM:PROVENANCE/recognition": [
+  "accepted",
+  "accepted",
+  "accepted",
+  "accepted"
+ ],
  "M-ARM:API/refuse-uefi": [
   "PUT /boot-source: 400 {fault_message}",
   "PUT /firmware: 400 {fault_message}",

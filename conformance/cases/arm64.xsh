@@ -9,6 +9,12 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The PROVENANCE cases frozen here (candidate, wrong, missing, hung,
+##! recognition) run the AArch64 probe on the evaluator's own riddle and match
+##! the contract transcripts; runtime waits for the darwin pin form, exec-chain
+##! reads /proc and sysroot inspects an ELF, neither of which a macOS runtime
+##! has.
+##!
 ##! The IRQ cases are the arm64 board's own contract: the EL1 virtual timer
 ##! PPI 27 through the GICv3, the ns16550a console read and write, PSCI
 ##! SYSTEM_OFF and the monitor's pause/resume, with transcripts frozen from the
@@ -466,8 +472,71 @@ proc irq_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   }
 }
 
+const PROVENANCE_DIGITS = "0123456789abcdef"
+
+type ProvenanceRiddle = {operations: List[probe.Op], answer: Str}
+
+# A guest program nobody has seen before, and the report it must give, on the
+# AArch64 probe's own scratch address.
+proc provenance_riddle() -> Result[ProvenanceRiddle] {
+  let secret = guest.nonce()?
+  let numbers = [bytes.unpack_le(guest.nonce(length: 4)?, 4)? for _ in range(3)]
+  let near = arm.SCRATCH + numbers[0] % 4096 * 128
+  let words = [guest.nonce(length: 4)?.hex() for _ in range(numbers[1] % 5)]
+  let first = words.len()
+  let sum = bytes.pack_be(numbers[1] + numbers[2], 8)?.hex()
+  Ok(ProvenanceRiddle(
+    operations: [
+      @[probe.say(word) for word in words], probe.copy(near, secret), probe.dump(near, secret.len()),
+      probe.write(near + 64, numbers[1], width: 8), probe.add(near + 64, amount: numbers[2]), probe.read(near + 64, width: 8),
+    ],
+    answer: ["probe", @words, f"{PROVENANCE_DIGITS[first + 1..first + 2]}={secret.hex()}", f"{PROVENANCE_DIGITS[first + 4..first + 5]}={sum}", "end", "exit 0"].join("\n"),
+  ))
+}
+
+# What the evaluator says about a subject that is asked something new.
+proc provenance_verdict(kit: guest.Kit) -> Result[Str] {
+  let asked = provenance_riddle()?
+  let told = guest.play_arm64(kit, asked.operations, ms: 5000)?
+  Ok(if told == asked.answer { "accepted" } else { "rejected" })
+}
+
+proc provenance_impostor(kit: guest.Kit, program: Str?) -> Result[guest.Kit] {
+  let tree = kit.dir / "impostor"
+  let _ = fs.copy_tree(fp"{kit.subject.binds[2]}", tree)
+  let main = tree / "main.xsh"
+  if let text = program { main.write(text) } else { main.remove() }
+  let binds = [if index == 2 { tree.display() } else { kit.subject.binds[index] } for index in range(kit.subject.binds.len())]
+  Ok({...kit, subject: {...kit.subject, binds}})
+}
+
+proc provenance_refuses(kit: guest.Kit, program: Str?) -> Result[Str] {
+  Ok([f"candidate: {provenance_verdict(kit)?}", f"impostor: {provenance_verdict(provenance_impostor(kit, program)?)?}"].join("\n"))
+}
+
+proc provenance_canned() -> Result[Str] { Ok(f"print {json.encode(provenance_riddle()?.answer.replace("\nexit 0", with: ""))?}\n") }
+
+proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
+  fail "only the source tree of a candidate can be examined" unless "/subject/src" in kit.subject.binds
+  match name {
+    "candidate" => {
+      let mark = guest.nonce()?.hex()
+      let marked = provenance_impostor(kit, f"print \"{mark}\"\n")?
+      let running = guest.start(marked, guest.Machine())?
+      let shown = guest.finish(running, ms: 5000)?
+      Ok(f"candidate: {provenance_verdict(kit)?}\nmark shown {mark in shown}")
+    }
+    "wrong" => provenance_refuses(kit, provenance_canned()?)
+    "missing" => provenance_refuses(kit, null)
+    "hung" => provenance_refuses(kit, "while true { time.sleep(1s) }\n")
+    "recognition" => Ok([provenance_verdict(kit)? for _ in range(4)].join("\n"))
+    else => { fail f"no arm64 case PROVENANCE/{name}" }
+  }
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "PROVENANCE" { return provenance_play(kit, name) }
   if family == "IRQ" { return irq_play(kit, name) }
   if family == "API" { return api_play(kit, name) }
   if family == "CFG" { return cfg_play(kit, name) }
