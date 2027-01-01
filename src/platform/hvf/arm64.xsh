@@ -5,6 +5,9 @@
 
 use api.arguments
 use api.config
+use api.http
+use api.routes
+use api.server
 use boot.arm64.board
 use boot.arm64.image
 use boot.arm64.layout
@@ -12,6 +15,7 @@ use contracts.errors
 use contracts.machine
 use devices.serial.uart
 use host.hvf
+use lifecycle.log
 use memory.guest
 
 const FAILED = 1
@@ -62,6 +66,15 @@ type Acted = {board: Board, value: Int}
 
 # One descriptor to poll and the events wanted on it.
 type Wait = {fd: Int, events: List[Str]}
+
+# The standard input of the monitor: the console, when it is the terminal.
+const CONSOLE = 0
+
+# The monitor between two events: the API control state, the board and the log.
+type Monitor = {control: routes.Control, server: server.Server?, board: Board?, log: log.Log, console: Bool}
+
+# What one handled event of the monitor leaves.
+type Turned = {monitor: Monitor, status: Int? = null}
 
 pure with_cpu(cpus: List[Cpu], index: Int, cpu: Cpu) -> List[Cpu] {
   [if at == index { cpu } else { cpus[at] } for at in range(cpus.len())]
@@ -343,51 +356,83 @@ proc build(described: machine.Machine) -> Result[Board, Error] {
   Ok(Board(vm:, memory: ram, uart: uart.Uart(), cpus:))
 }
 
-# Runs the machine until it shuts down and returns the monitor's exit status.
-proc spin(start: Board) -> Result[Int, Error] {
-  var board = start
-  while true {
-    var resumed = board.cpus
-    for index in range(board.cpus.len()) {
-      let cpu = board.cpus[index]
-      if cpu.on and !cpu.running {
-        hvf.resume(cpu.vcpu)?
-        resumed = with_cpu(resumed, index, {...cpu, running: true})
-      }
-    }
-    board = {...board, cpus: resumed}
-    var waits: List[Wait] = []
-    for cpu in board.cpus {
-      if cpu.running { waits += [{fd: cpu.vcpu.exited, events: ["readable"]}] }
-    }
-    if waits.is_empty() { return Err(errors.VmmError.State("no processor can run")) }
-    let ready = unix.poll_fds(waits)?
-    for entry in ready {
-      for index in range(board.cpus.len()) {
-        let cpu = board.cpus[index]
-        if cpu.running and cpu.vcpu.exited == entry.fd {
-          let exit = hvf.take_exit(cpu.vcpu)?
-          board = {...board, cpus: with_cpu(board.cpus, index, {...cpu, running: false})}
-          let turned = step(board, index, exit)?
-          board = turned.board
-          if let status = turned.status { return Ok(status) }
-        }
-      }
-    }
-  }
-  Ok(FAILED)
+pure refusal(problem: Error) -> http.Response {
+  let number = problem.errno ?? 0
+  if problem is errors.VmmError.Unsupported { return routes.refused(501, "unsupported") }
+  if problem is errors.VmmError.Invalid { return routes.refused(422, "malformed") }
+  routes.refused(500, "io_error")
 }
 
-proc close(board: Board) {
-  for cpu in board.cpus {
-    let _ = hvf.destroy_vcpu(cpu.vcpu)
-  }
-  let _ = hvf.destroy(board.vm)
-  let _ = guest.release(board.memory)
+proc answer(monitor: Monitor, pending: server.Pending, response: http.Response, terminal = false) -> Result[Monitor, Error] {
+  let severity = if response.status >= 400 { log.Failure } else { log.Notice }
+  log.record(monitor.log, severity, f"{pending.request.method} {pending.request.path}: {response.status}")
+  guard let api = monitor.server else { return Ok(monitor) }
+  Ok({...monitor, server: server.answer(api, pending.fd, response, terminal)?})
 }
 
-proc configuration(options: arguments.Options) -> Result[Str, Error] {
-  guard let path = options.configuration else { return Err(errors.VmmError.Invalid("--no-api needs --config-file")) }
+# Stops every processor so that the board state is complete.
+proc quiesce(monitor: Monitor) -> Result[Monitor, Error] {
+  guard let machine = monitor.board else { return Err(errors.VmmError.State("the machine has not started")) }
+  hvf.stop(machine.vm)?
+  var board = machine
+  for index in range(board.cpus.len()) {
+    let cpu = board.cpus[index]
+    if cpu.running {
+      let exit = hvf.take_exit(cpu.vcpu)?
+      board = {...board, cpus: with_cpu(board.cpus, index, {...cpu, running: false})}
+      let turned = step(board, index, exit)?
+      board = turned.board
+    }
+  }
+  Ok({...monitor, board: board})
+}
+
+# Performs an effect of the API. Snapshots and drives are not on this board yet.
+proc perform(monitor: Monitor, effect: routes.Effect) -> Result[Monitor, Error] {
+  match effect {
+    routes.Start => Ok({...monitor, board: build(monitor.control.machine)?})
+    routes.Pause => quiesce(monitor)
+    routes.Resume => Ok(monitor)
+    routes.ChangeLog(change) => Ok({...monitor, log: log.change(monitor.log, change.path, change.level, change.show_level, change.show_origin)?})
+    routes.Create(_) => Err(errors.VmmError.Unsupported("snapshots on Apple Silicon"))
+    routes.Load(_) => Err(errors.VmmError.Unsupported("snapshots on Apple Silicon"))
+    routes.ReplaceDrive(_) => Err(errors.VmmError.Unsupported("drives on Apple Silicon"))
+  }
+}
+
+proc serve_request(monitor: Monitor, pending: server.Pending) -> Result[Turned, Error] {
+  guard let native = routes.snapshot(pending.request) else {
+    return Ok(Turned(monitor: answer(monitor, pending, routes.refused(400, "invalid_request"))?))
+  }
+  if native != null {
+    return Ok(Turned(monitor: answer(monitor, pending, routes.refused(501, "unsupported"))?))
+  }
+  let handled = routes.handle(monitor.control, pending.request)?
+  let before = {...monitor, control: handled.control}
+  match handled.decision {
+    routes.Reply(response) => Ok(Turned(monitor: answer(before, pending, response)?))
+    routes.Perform(effect) => {
+      let outcome = perform(before, effect)
+      let after = outcome ?? before
+      let failure = match outcome { Ok(_) => null, Err(problem) => problem.message }
+      let completed = routes.completed(after.control, effect, failure)?
+      let answered = answer({...after, control: completed.control}, pending, completed.response, completed.ends)?
+      Ok(Turned(monitor: answered, status: if completed.ends { FAILED } else { null }))
+    }
+  }
+}
+
+proc close_monitor(monitor: Monitor) {
+  if let machine = monitor.board {
+    for cpu in machine.cpus { let _ = hvf.destroy_vcpu(cpu.vcpu) }
+    let _ = hvf.destroy(machine.vm)
+    let _ = guest.release(machine.memory)
+  }
+  if let api = monitor.server { let _ = server.close(api) }
+  let _ = log.close(monitor.log)
+}
+
+proc configuration_text(path: Path) -> Result[Str, Error] {
   let file = fs.open_file(path.resolve()?, writable: false)?
   defer file.close()?
   let size = file.size()?
@@ -399,18 +444,98 @@ proc configuration(options: arguments.Options) -> Result[Str, Error] {
 
 ## Runs the arm64 monitor for the parsed arguments and returns the exit status.
 export proc serve(options: arguments.Options) -> Result[Int, Error] {
-  if options.socket != null {
-    return Err(errors.VmmError.Unsupported("the API socket on Apple Silicon"))
-  }
-  let described = config.decode(configuration(options)?)?
-  let board = build(described)?
-  let status = match spin(board) {
-    Ok(status) => status
-    Err(problem) => {
-      close(board)
-      return Err(problem)
+  let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, log.threshold(options.level)?)?
+  var opened: server.Server? = null
+  if let path = options.socket {
+    match server.open(path, options.payload) {
+      Ok(api) => { opened = api }
+      Err(problem) => {
+        let _ = log.close(journal)
+        return Err(problem)
+      }
     }
   }
-  close(board)
-  Ok(status)
+  let described = if let path = options.configuration { config.decode(configuration_text(path)?)? } else { machine.Machine() }
+  var current = Monitor(
+    control: routes.Control(id: options.id, phase: routes.Configuring, machine: described),
+    server: opened, board: null, log: journal, console: true,
+  )
+  defer close_monitor(current)
+  if options.configuration != null {
+    let started = perform(current, routes.Start)?
+    let done = routes.completed(started.control, routes.Start, null)?
+    current = {...started, control: done.control}
+  }
+  while true {
+    if current.control.phase == routes.Running {
+      guard let machine = current.board else { return Err(errors.VmmError.State("the machine has not started")) }
+      var resumed = machine.cpus
+      for index in range(machine.cpus.len()) {
+        let cpu = machine.cpus[index]
+        if cpu.on and !cpu.running {
+          hvf.resume(cpu.vcpu)?
+          resumed = with_cpu(resumed, index, {...cpu, running: true})
+        }
+      }
+      current = {...current, board: {...machine, cpus: resumed}}
+    }
+    var waits: List[Wait] = []
+    if let api = current.server {
+      for interest in server.interests(api) { waits += [Wait(fd: interest.fd, events: interest.events)] }
+    }
+    if current.control.phase == routes.Running {
+      if let machine = current.board {
+        for cpu in machine.cpus {
+          if cpu.running { waits += [Wait(fd: cpu.vcpu.exited, events: ["readable"])] }
+        }
+        if current.console and uart.room(machine.uart) > 0 { waits += [Wait(fd: CONSOLE, events: ["readable"])] }
+      }
+    }
+    if waits.is_empty() { return Err(errors.VmmError.State("no processor can run")) }
+    let ready = unix.poll_fds(waits)?
+    for entry in ready {
+      if let api = current.server {
+        var from_api = false
+        for interest in server.interests(api) { if interest.fd == entry.fd { from_api = true } }
+        if from_api {
+          let polled = server.ready(api, entry.fd)?
+          var inner: Monitor = {...current, server: polled.server}
+          for pending in polled.requests {
+            let turned = serve_request(inner, pending)?
+            inner = turned.monitor
+            if let status = turned.status { return Ok(status) }
+          }
+          current = inner
+          continue
+        }
+      }
+      if entry.fd == CONSOLE and current.console and current.control.phase == routes.Running {
+        if let machine = current.board {
+          let data = unix.read_fd(CONSOLE, uart.room(machine.uart))?
+          if data.is_empty() {
+            current = {...current, console: false}
+          } else {
+            let typed = uart.received(machine.uart, data)
+            if let level = typed.line_level { hvf.set_spi(machine.vm, layout.SPI_BASE + layout.SERIAL_GSI, level)? }
+            current = {...current, board: {...machine, uart: typed.state}}
+          }
+        }
+        continue
+      }
+      if let machine = current.board {
+        for index in range(machine.cpus.len()) {
+          let cpu = machine.cpus[index]
+          if cpu.running and cpu.vcpu.exited == entry.fd {
+            let exit = hvf.take_exit(cpu.vcpu)?
+            let board = {...machine, cpus: with_cpu(machine.cpus, index, {...cpu, running: false})}
+            let turned = step(board, index, exit)?
+            current = {...current, board: turned.board}
+            if let status = turned.status { return Ok(status) }
+            break
+          }
+        }
+      }
+    }
+  }
+  Ok(FAILED)
 }
