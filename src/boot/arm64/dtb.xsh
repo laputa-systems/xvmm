@@ -49,16 +49,6 @@ export pure texts(values: List[Str]) -> Result[Bytes, Error] {
   Ok(out)
 }
 
-## A property that holds a list of big-endian 64-bit numbers, such as reg entries.
-export pure quads(values: List[Int]) -> Result[Bytes, Error] {
-  var out = b""
-  for value in values {
-    return Err(invalid(f"quad {value} out of range")) if value < 0
-    out = bytes.concat([out, bytes.pack_be(value, 8)?])
-  }
-  Ok(out)
-}
-
 # A property value padded to a four-byte boundary with zeros.
 pure pad4(value: Bytes) -> Result[Bytes, Error] {
   let rest = value.len() % 4

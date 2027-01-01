@@ -1,6 +1,7 @@
 ##! The AArch64 boot structures: the device tree encoder and the Linux Image
 ##! header.
 
+use boot.arm64.board
 use boot.arm64.dtb
 use boot.arm64.image
 use boot.arm64.layout
@@ -105,4 +106,14 @@ tempdir dir {
   defer tiny_handle.close()
   assert image.load(tiny_handle, ram) is Err(errors.VmmError.Invalid {..})
 }
+let board_tree = board.encode(2, 134217728, "console=ttyAMA0", 1074790400)?
+assert bytes.unpack_be(board_tree, 4, offset: 0)? == 3490578157
+# The reservation map protects the tree itself: 2 MiB from its load address.
+assert bytes.unpack_be(board_tree, 8, offset: 40)? == 1074790400 and bytes.unpack_be(board_tree, 8, offset: 48)? == 2097152
+let without = board.encode(1, 16777216, "")?
+assert without.len() < board_tree.len()
+assert board.encode(0, 134217728, "") is Err(errors.VmmError.Invalid {..})
+assert board.encode(65, 134217728, "") is Err(errors.VmmError.Invalid {..})
+assert board.encode(1, 8388608, "") is Err(errors.VmmError.Invalid {..})
+assert board.encode(1, 2147483648, "") is Err(errors.VmmError.Invalid {..})
 print "arm64 boot controls passed"
