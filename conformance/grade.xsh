@@ -63,13 +63,17 @@ proc require_inputs() {
 }
 
 require_inputs()
+# On Apple Silicon this is the ad-hoc signed copy of the pinned unsigned release;
+# its digest is derived evidence in the report, not the pin.
+let monitor = evidence.monitor(home)?
+let derived: Map[Str] = if let digest = monitor.derived { {"xsh-signed": digest} } else { {} }
 let ids = evidence.required(home)?
 let reasons = json.read(home / "blocked.json")?.require(Map[Str])?
 let trusted = fs.walk(home, gitignore: false, hidden: true)? |> where .kind == "file" |> sort-by .path.display() |> collect
 let sources = [entry.path for entry in trusted if entry.path.relative_to(home).display() not in CORPUS]
 let corpus = [entry.path for entry in trusted if entry.path.relative_to(home).display() in CORPUS]
 
-let subject = player.candidate(runtime, tree)
+let subject = player.candidate(fp"{monitor.path}", tree)
 let mine = [id for id in ids if evidence.owner(profile_of(id)) == here]
 let known = [id for id in mine if id in frozen.cases]
 let long = [id for id in known if id.starts_with(LONG)]
@@ -133,4 +137,4 @@ proc row(id: Str) -> Result[Row] {
 }
 
 if focus != "" and focus in results { eprint (if results[focus].failure == "" { results[focus].transcript } else { results[focus].failure }) }
-print (json.encode({version: 1, evaluator: digest_of(sources)?, corpus: digest_of(corpus)?, subject: head, cases: [row(id)? for id in ids]})?)
+print (json.encode({version: 1, evaluator: digest_of(sources)?, corpus: digest_of(corpus)?, subject: head, derived: derived, cases: [row(id)? for id in ids]})?)

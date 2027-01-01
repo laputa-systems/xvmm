@@ -44,6 +44,51 @@ export proc pin_of(home: Path, host: Str) -> Result[Pin, Error] {
 ## The runtime pin of the host that runs this script.
 export proc pin(home: Path) -> Result[Pin, Error] { pin_of(home, host()?) }
 
+# The entitlement a Hypervisor.framework monitor needs: without it hv_vm_create
+# is denied.
+const ENTITLEMENT = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>"
+
+# The signer and its flags for the ad-hoc signed copy of the Darwin runtime.
+const SIGNING = ["/usr/bin/codesign", "-s", "-", "--force", "--entitlements"]
+
+## The binary a monitor is started with on this host, and the digest of the
+## signed copy made at use when there is one.
+export type Monitor = {path: Str, derived: Str? = null}
+
+## The monitor binary of this host. On Linux it is the pinned runtime itself.
+## XSH releases stay unsigned (owner decision); on Apple Silicon the pin is the
+## unsigned aarch64-apple-darwin release asset digest and HVF refuses a VM
+## without the hypervisor entitlement, so the evaluator verifies the pinned
+## unsigned binary and signs a copy of it ad hoc in a private cache directory.
+## That copy's digest is derived evidence, recorded in the grading report; the
+## pin stays the unsigned release digest because codesign output is not
+## deterministic. The deterministic inputs are the unsigned digest, the
+## entitlement text and the signing flags.
+export proc monitor(home: Path) -> Result[Monitor, Error] {
+  let pin = pin(home)?
+  let binary = applet.current_exe()?
+  fail f"run this with the pinned runtime, a build of XSH {pin.commit}" unless hash.sha256(binary)?.hex() == pin.sha256
+  if host()? != "darwin-arm64" { return Ok(Monitor(path: binary.display())) }
+  let key = hash.sha256(bytes.from_text(f"{host()?} {ENTITLEMENT}")).hex()[..8]
+  let cache = fp"{env.get("HOME")?}/.cache/xvmm/signed-{pin.sha256[..16]}-{key}"
+  let entitlement = cache / "entitlements.plist"
+  let signed = cache / "xsh"
+  if !signed.exists()? {
+    cache.mkdir(parents: true)
+    entitlement.write(ENTITLEMENT)?
+    let staging = cache / "xsh.part"
+    binary.copy(to: staging, overwrite: true)?
+    staging.chmod(0o755)?
+    let argv = [@SIGNING, entitlement.display(), staging.display()]
+    let done = run.capture --text --timeout=30s @argv
+    fail f"codesign could not sign the runtime copy: {done.stderr}" unless done.status.ok
+    staging.rename(to: signed, overwrite: true)?
+    let digest = hash.sha256(signed)?.hex()
+    (cache / "xsh.sha256").write(f"{digest}\n")?
+  }
+  Ok(Monitor(path: signed.display(), derived: hash.sha256(signed)?.hex()))
+}
+
 ## The host class that grades a case profile; empty when no host grades it yet.
 export pure owner(profile: Str) -> Str {
   if profile == "M-ARM" { return "darwin-arm64" }

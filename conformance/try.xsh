@@ -48,7 +48,7 @@ if ! checked.status.ok {
   print (checked.stderr)
   exit 1
 }
-let subject = player.candidate(applet.current_exe()?, tree)
+let subject = player.candidate(fp"{evidence.monitor(home)?.path}", tree)
 let results = player.play(subject, evidence.files(home)?, [evidence.name(id) for id in playable])?
 var matching = 0
 for index in range(playable.len()) {
