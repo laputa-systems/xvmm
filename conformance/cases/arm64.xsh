@@ -9,16 +9,20 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The BLK family runs the block device through the arm64 guest addresses
+##! (lib/virtio_arm, lib/disk_arm, cases/arm64_blk): the virtio-mmio frames sit
+##! at the x86 window addresses, the queues above the probe scratch memory, and
+##! the board's GIC SPIs 2 upward carry the device lines; the transcripts are
+##! this board's own contract, frozen from the Hypervisor.framework run (the
+##! operation indices differ from x86 because the arm64 transport setup has no
+##! IOAPIC route).
+##!
 ##! The probe reads the device tree the monitor hands it in x0: `info` reports
 ##! the FDT magic, the /chosen bootargs and initrd window and the /memory range
 ##! (byte-wise big-endian reads; with the MMU off memory is Device and an
 ##! unaligned multi-byte load faults). `start_cpu` calls PSCI CPU_ON and waits
 ##! for the started processor's entry to report ready. CFG config-file, machine
 ##! and boot and API put-machine and put-boot use them.
-##!
-##! A drive the arm64 board has no device for is refused at start, so the drive
-##! sub-case of CFG duplicate and unknown reads "drive: refused" where the x86
-##! transcript reads "drive: accepted".
 ##!
 ##! Network is off unless asked for and refused when asked for: the arm64 board
 ##! has no network device, so NET disabled runs the default machine and NET
@@ -53,6 +57,7 @@
 
 use arm
 use cases.api
+use cases.arm64_blk
 use guest
 use probe
 use session
@@ -615,6 +620,7 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
 
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "BLK" { return arm64_blk.play(name, kit) }
   if family == "NET" { return net_play(kit, name) }
   if family == "PROVENANCE" { return provenance_play(kit, name) }
   if family == "IRQ" { return irq_play(kit, name) }

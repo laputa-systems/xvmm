@@ -119,4 +119,10 @@ assert board.encode(1, 2147483648, "") is Err(errors.VmmError.Invalid {..})
 # The board's layout mirrors Firecracker's arm64 board.
 assert layout.GIC_DIST == 1073676288 and layout.redist_address() == 1040121856 and layout.redist_address() + layout.GIC_REDIST_REGION == layout.GIC_DIST
 assert layout.fdt_address(134217728) == 2147483648 + 134217728 - 2097152
+# The virtio-mmio window matches the x86 device window; its SPIs start at 2.
+assert layout.virtio_address(0) == 3221229568 and layout.virtio_address(1) == 3221229568 + 4096
+assert layout.virtio_intid(0) == 34 and layout.virtio_intid(1) == 35
+let bare_tree = board.encode(1, 134217728, "")
+let attached_tree = board.encode(1, 134217728, "", devices: 2)
+assert bare_tree is Ok(_) and attached_tree is Ok(_) and attached_tree?.len() > bare_tree?.len()
 print "arm64 boot controls passed"

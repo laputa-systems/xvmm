@@ -28,9 +28,10 @@ _start:
         mov     sp, x19                 // stack grows down from the script
         adr     x1, fdt_ptr             // the monitor passes the device tree in x0
         str     x0, [x1]
-        adr     x0, vectors             // EL1 IRQ vectors for the timer case
+        adr     x0, vectors             // EL1 IRQ vectors
         msr     vbar_el1, x0
         isb
+        bl      gic_enable              // bring up the GIC so device interrupts are delivered
         ldr     x13, [x19, #24]         // serial: base in the low 32 bits, bit 32 PL011
         lsr     x14, x13, #32
         mov     w13, w13
@@ -355,6 +356,16 @@ loop:
         b.eq    op_timer
         cmp     w0, #35
         b.eq    op_irq_clear
+        cmp     w0, #9
+        b.eq    op_wait_memory
+        cmp     w0, #36
+        b.eq    op_wait_change
+        cmp     w0, #38
+        b.eq    op_wait_same
+        cmp     w0, #40
+        b.eq    op_move
+        cmp     w0, #41
+        b.eq    op_wait_reach
         mov     x1, x22
         // unknown
         adr     x2, m_unknown
@@ -1060,7 +1071,7 @@ op_timer:
 // gic_enable: bring up the GICv3 distributor, the CPU0 redistributor's PPI 27
 // and the EL1 CPU interface, then unmask IRQ.
 gic_enable:
-        movz    x0, #0xf000
+        movz    x0, #0x0000
         movk    x0, #0x3fff, lsl #16    // GICD at 0x3fff0000
         mov     w1, #0x13               // ARE_NS, EnableGrp1A, EnableGrp1
         str     w1, [x0]
@@ -1082,6 +1093,31 @@ gic_enable:
         str     w1, [x0, #0x80]         // GICR_IGROUPR0
         mov     w1, #0x08000000         // bit 27: EL1 virtual timer
         str     w1, [x0, #0x100]        // GICR_ISENABLER0
+        // The virtio-mmio SPIs 2 to 9 (intids 34 to 41) on the distributor:
+        // group 1, enabled, priority 0 and routed to CPU0.
+        movz    x0, #0x0000
+        movk    x0, #0x3fff, lsl #16    // GICD at 0x3fff0000
+        movn    w1, #0
+        str     w1, [x0, #0x84]         // GICD_IGROUPR1: intids 32 to 63
+        movz    w1, #0x3fc              // bits 2 to 9
+        str     w1, [x0, #0x104]        // GICD_ISENABLER1: intids 32 to 63
+        movz    x2, #0x420
+        add     x2, x0, x2              // GICD_IPRIORITYR32 at 0x420
+        mov     x3, #16
+        mov     w1, #0
+4:      str     w1, [x2]
+        add     x2, x2, #4
+        subs    x3, x3, #1
+        b.ne    4b
+        movz    x2, #0x6110             // GICD_IROUTER34 at 0x6000 + 8 * 34
+        add     x2, x0, x2
+        mov     x3, #8
+        mov     x1, #0
+5:      str     x1, [x2]
+        add     x2, x2, #8
+        subs    x3, x3, #1
+        b.ne    5b
+        dsb     sy
         isb
         mrs     x0, icc_sre_el1
         orr     x0, x0, #1
@@ -1130,6 +1166,117 @@ irq_handler:
 9:      ldp     x2, x3, [sp], #16
         ldp     x0, x1, [sp], #16
         eret
+
+// deadline: x0 = milliseconds -> x0 = the deadline on the virtual counter
+deadline:
+        mrs     x1, cntfrq_el0
+        mul     x1, x1, x0
+        movz    x2, #1000
+        udiv    x1, x1, x2
+        mrs     x2, cntvct_el0
+        add     x0, x1, x2
+        ret
+
+// WAIT_MEMORY: wait until the width-byte value at a equals b, up to c ms.
+op_wait_memory:
+        mov     x0, x26
+        bl      deadline
+        mov     x27, x0
+1:      mov     x0, x24
+        mov     w1, w23
+        bl      load
+        cmp     x0, x25
+        b.eq    2f
+        mrs     x0, cntvct_el0
+        cmp     x0, x27
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+2:      mov     x0, x22
+        adr     x1, m_ok
+        bl      report
+        b       loop
+
+// WAIT_CHANGE: wait until the width-byte value at a is not b, up to c ms.
+op_wait_change:
+        mov     x0, x26
+        bl      deadline
+        mov     x27, x0
+1:      mov     x0, x24
+        mov     w1, w23
+        bl      load
+        cmp     x0, x25
+        b.ne    2f
+        mrs     x0, cntvct_el0
+        cmp     x0, x27
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+2:      mov     x0, x22
+        adr     x1, m_ok
+        bl      report
+        b       loop
+
+// WAIT_SAME: wait until both width-byte values hold the same value; reports
+// only a timeout.
+op_wait_same:
+        mov     x0, x26
+        bl      deadline
+        mov     x27, x0
+1:      mov     x0, x24
+        mov     w1, w23
+        bl      load
+        mov     x28, x0
+        mov     x0, x25
+        mov     w1, w23
+        bl      load
+        cmp     x28, x0
+        b.eq    loop
+        mrs     x0, cntvct_el0
+        cmp     x0, x27
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+
+// WAIT_REACH: wait until the signed 16-bit value at a reaches b, up to c ms.
+op_wait_reach:
+        mov     x0, x26
+        bl      deadline
+        mov     x27, x0
+1:      ldrh    w0, [x24]
+        sub     w0, w0, w25
+        sxth    w0, w0
+        cmp     w0, #0
+        b.ge    2f
+        mrs     x0, cntvct_el0
+        cmp     x0, x27
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+2:      mov     x0, x22
+        adr     x1, m_ok
+        bl      report
+        b       loop
+
+// MOVE: copy c bytes from b to a.
+op_move:
+        mov     x27, x24
+        mov     x28, x25
+        mov     x9, x26
+1:      cbz     x9, 2f
+        ldrb    w0, [x28], #1
+        strb    w0, [x27], #1
+        sub     x9, x9, #1
+        b       1b
+2:      b       loop
 
 op_report:
         mov     x0, x1
