@@ -83,11 +83,15 @@ proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and 
 
 var results: Map[player.Played] = {}
 let deadline = begun + START_DEADLINE * SECOND
-# A consumer case keeps a guest and its snapshot in memory: four at a time fits the admission cap.
-let slow = player.play(subject, files, [evidence.name(id) for id in long], jobs: 4, deadline:)?
-for index in range(long.len()) { results[long[index]] = slow[index] }
-let fast = player.play(subject, files, [evidence.name(id) for id in ordinary], jobs: 6, deadline:)?
-for index in range(ordinary.len()) { results[ordinary[index]] = fast[index] }
+# One pool, the consumer cases first: they are the slowest and the ordinary
+# cases fill the other workers. The Linux host grades 275 cases against the
+# controller's 300-second limit, so it runs sixteen at once; the Apple host
+# grades its 126 cases at six, since its sandboxed short commands allow 1.5
+# seconds to finish.
+let width = if here == "linux-x86_64" { 16 } else { 6 }
+let order = [@long, @ordinary]
+let pool = player.play(subject, files, [evidence.name(id) for id in order], jobs: width, deadline:)?
+for index in range(order.len()) { results[order[index]] = pool[index] }
 
 # Frozen cases of the other grading host are played there, and their rows and
 # derived evidence come back.
