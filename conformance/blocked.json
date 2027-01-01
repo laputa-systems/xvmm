@@ -16,7 +16,6 @@
   "M-ARM:API/refuse-pci": "no refuse-pci case script yet",
   "M-ARM:RAM/": "no M-ARM case script yet",
   "M-ARM:VQ/": "no M-ARM case script yet",
-  "M-ARM:BLK/": "no M-ARM case script yet",
   "M-ARM:VSOCK/": "no M-ARM case script yet",
   "M-ARM:SNAP/": "no M-ARM case script yet",
   "M-ARM:SEC/": "no M-ARM case script yet",
