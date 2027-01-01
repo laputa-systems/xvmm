@@ -8,6 +8,11 @@
 ##! (CVAL 0 is in the past, so 4) and refuses CNTHCTL_EL2, so the monitor cannot
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
+##!
+##! CFG/missing has the second host variant: with no arguments Linux tries its
+##! API socket and ends with a host error (the transcript line "refused"), while
+##! the arm64 monitor refuses the API socket as unsupported and exits 152. The
+##! contract keeps the Linux transcript; hosts.darwin-arm64 records "exit 152".
 
 use arm
 use guest

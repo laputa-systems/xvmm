@@ -1122,6 +1122,20 @@
   "--api-sock: exit 153, output true",
   "-x: exit 153, output true"
  ],
+ "M-ARM:CFG/missing": [
+  "control: accepted",
+  "everything: refused",
+  "boot source: refused",
+  "machine: accepted",
+  "drives: refused",
+  "kernel path: refused",
+  "processors: refused",
+  "memory: refused",
+  "drive ID: refused",
+  "drive path: refused",
+  ": refused, output true",
+  "--config-file: exit 153, output true"
+ ],
  "M-ARM:BOOT-ARM/hvf-linux": [
   "await xvmm init: ok",
   "exit 0"

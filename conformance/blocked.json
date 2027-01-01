@@ -20,7 +20,6 @@
   "M-ARM:CFG/wrong-state": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
   "M-ARM:CFG/limits": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
   "M-ARM:CFG/update": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
-  "M-ARM:CFG/missing": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
   "M-ARM:CFG/logging": "the M-ARM CFG case needs the API socket or a probe operation the arm64 probe lacks",
   "M-ARM:API/": "no M-ARM case script yet",
   "M-ARM:RAM/": "no M-ARM case script yet",
