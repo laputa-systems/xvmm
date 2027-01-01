@@ -9,6 +9,13 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The RAM family runs on the arm64 probe (cases/arm64_ram): the device buffers
+##! sit in the arm64 RAM and the arm64 board's RAM is one contiguous range from
+##! arm.BASE, so `hole` checks both of its ends instead of the x86 low/high
+##! split, `zero` checks the zeros up to the device tree at the top of RAM, and
+##! the transcripts are this board's contract (its device-tree info lines and
+##! operation indices).
+##!
 ##! The VQ family runs on the arm64 probe with lib/virtio_arm, lib/disk_arm and
 ##! cases/arm64_vq: the split-queue scenarios of VQ with the arm64 memory map and
 ##! the board's GIC line 34 for device 0 (no IOAPIC route, so the operation
@@ -64,6 +71,7 @@
 use arm
 use cases.api
 use cases.arm64_blk
+use cases.arm64_ram
 use cases.arm64_vq
 use guest
 use probe
@@ -627,6 +635,7 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
 
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "RAM" { return arm64_ram.play(name, kit) }
   if family == "VQ" { return arm64_vq.play(name, kit) }
   if family == "BLK" { return arm64_blk.play(name, kit) }
   if family == "NET" { return net_play(kit, name) }
