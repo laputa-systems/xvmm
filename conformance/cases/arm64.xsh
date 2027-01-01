@@ -9,6 +9,21 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The probe reads the device tree the monitor hands it in x0: `info` reports
+##! the FDT magic, the /chosen bootargs and initrd window and the /memory range
+##! (byte-wise big-endian reads; with the MMU off memory is Device and an
+##! unaligned multi-byte load faults). `start_cpu` calls PSCI CPU_ON and waits
+##! for the started processor's entry to report ready. CFG config-file, machine
+##! and boot and API put-machine and put-boot use them.
+##!
+##! A drive the arm64 board has no device for is refused at start, so the drive
+##! sub-case of CFG duplicate and unknown reads "drive: refused" where the x86
+##! transcript reads "drive: accepted".
+##!
+##! Network is off unless asked for and refused when asked for: the arm64 board
+##! has no network device, so NET disabled runs the default machine and NET
+##! refuse requires the refusal from the config file and the API.
+##!
 ##! The PROVENANCE cases frozen here (candidate, wrong, missing, hung,
 ##! recognition) run the AArch64 probe on the evaluator's own riddle and match
 ##! the contract transcripts; runtime waits for the darwin pin form, exec-chain
@@ -317,6 +332,31 @@ proc cfg_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
       ])?
       Ok(f"{first}\n{cfg_commands(kit, [[], ["--config-file"]])?}")
     }
+    "config-file" => {
+      guest.prepare_arm64(kit, [probe.info(), probe.say("ready"), arm.uart_read(ms: 20000)])
+      (kit.dir / "machine.json").write(cfg_whole(machine_part: cfg_machine(memory: 192)))
+      let shown = guest.perform(guest.serve(kit, words: ["--config-file", "machine.json"])?, [
+        session.Await("ready"), session.get("/"), session.get("/machine-config"), session.start(), session.Type("x"),
+      ])?
+      Ok(f"{shown}\n{cfg_commands(kit, [["--no-api", "--config-file", "absent"], ["--no-api", "--config-file", "."]])?}")
+    }
+    "machine" => {
+      guest.prepare_arm64(kit, [probe.info(), arm.start_cpu(1)])
+      let shown = collect {
+        for text in [cfg_machine(), cfg_machine(vcpus: 2, memory: 300), cfg_machine(rest: ",\"smt\":false,\"track_dirty_pages\":true"), cfg_machine(rest: ",\"smt\":true")] {
+          yield guest.finish(guest.from_file(kit, cfg_whole(machine_part: text))?)?
+        }
+      }
+      Ok(shown.join("\n"))
+    }
+    "boot" => {
+      guest.prepare_arm64(kit, [probe.info()])
+      (kit.dir / "disk0").write(guest.nonce(length: 100)?)
+      (kit.dir / "zeros").write(bytes.zero(4099)?)
+      let shown = guest.finish(guest.from_file(kit, cfg_whole(boot_part: cfg_boot(rest: ",\"initrd_path\":\"zeros\"")))?)?
+      let bare = guest.finish(guest.from_file(kit, cfg_whole(boot_part: "\"boot-source\":{\"kernel_image_path\":\"kernel\"}"))?)?
+      Ok(f"{shown}\n{bare}")
+    }
     else => { fail f"no arm64 case CFG/{name}" }
   }
 }
@@ -402,7 +442,46 @@ proc api_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
       session.get("/vm/config"), session.put("/metrics", "{\"metrics_path\":\"metrics\"}"), session.put("/serial", "{\"serial_out_path\":\"serial\"}"),
       session.put("/actions", "{\"action_type\":\"SendCtrlAltDel\"}"), session.put("/actions", "{\"action_type\":\"FlushMetrics\"}"), session.put("/actions", "{\"action_type\":\"Halt\"}"),
     ])
+    "put-machine" => {
+      guest.prepare_arm64(kit, [arm.start_cpu(1), arm.start_cpu(2), arm.start_cpu(3), probe.info()])
+      guest.perform(guest.serve(kit)?, [
+        session.put("/machine-config", "{\"vcpu_count\":1,\"mem_size_mib\":512,\"smt\":false}"), session.put("/machine-config", "{\"vcpu_count\":3,\"mem_size_mib\":192}"),
+        session.put("/machine-config", "{\"vcpu_count\":0,\"mem_size_mib\":128}"), session.put("/machine-config", "{\"vcpu_count\":1,\"mem_size_mib\":0}"),
+        session.put("/machine-config", "{\"mem_size_mib\":128}"), session.get("/machine-config"),
+        session.put("/boot-source", guest.boot_body(guest.Machine())?), session.start(),
+      ])
+    }
+    "put-boot" => {
+      guest.prepare_arm64(kit, [probe.info()])
+      guest.prepare_arm64(kit, [probe.say("the other kernel")], name: "other")
+      (kit.dir / "disk0").write(guest.nonce(length: 3000)?)
+      guest.perform(guest.serve(kit)?, [
+        session.put("/boot-source", guest.boot_body(guest.Machine(kernel: "other"))?), session.put("/boot-source", guest.boot_body(guest.Machine(kernel: "absent"))?),
+        session.put("/boot-source", guest.boot_body(guest.Machine(arguments: "console=ttyS0 second", initrd: "absent"))?),
+        session.put("/boot-source", "{\"kernel_image_path\":\"kernel\"}"), session.put("/boot-source", guest.boot_body(guest.Machine(arguments: "console=ttyS0 third"))?), session.start(),
+      ])
+    }
     else => { fail f"no arm64 case API/{name}" }
+  }
+}
+
+# Network on Apple Silicon: off unless asked for, and refused when asked for:
+# the arm64 board has no network device.
+proc net_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
+  match name {
+    "disabled" => {
+      let rest = api_ready(kit)?
+      guest.perform(guest.serve(kit)?, [session.get("/"), @rest, session.get("/"), session.Type("x")])
+    }
+    "refuse" => {
+      guest.prepare_arm64(kit, [probe.say("ran")])
+      let via_file = guest.refusal(guest.start(kit, guest.Machine(tap: "tap0"))?)?
+      let machine = guest.Machine(tap: "tap0")
+      let steps = [@guest.configure(machine)?, session.start(), session.get("/"), session.Type("x")]
+      let via_api = guest.perform(guest.serve(kit)?, steps, ms: 200)?
+      Ok(f"file: {via_file}\n{via_api}")
+    }
+    else => { fail f"no arm64 case NET/{name}" }
   }
 }
 
@@ -536,6 +615,7 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
 
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "NET" { return net_play(kit, name) }
   if family == "PROVENANCE" { return provenance_play(kit, name) }
   if family == "IRQ" { return irq_play(kit, name) }
   if family == "API" { return api_play(kit, name) }
