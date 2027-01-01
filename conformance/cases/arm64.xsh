@@ -9,6 +9,11 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The VSOCK family runs on the arm64 probe with lib/socket_arm, lib/virtio_arm
+##! and cases/arm64_vsock: the socket device is the board's virtio-mmio device
+##! with the host connected through a Unix socket; the snapshot case needs
+##! snapshots, which the arm64 monitor does not offer yet.
+##!
 ##! CFG drive-ro, drive-rw, update and limits and API put-drive and patch-drive
 ##! run with the arm64 block device: a running machine swaps a drive backing
 ##! (PATCH /drives/{id}), which pulses the device line and moves the transport
@@ -84,6 +89,7 @@ use cases.api
 use cases.arm64_blk
 use cases.arm64_ram
 use cases.arm64_vq
+use cases.arm64_vsock
 use disk_arm as disk
 use guest
 use probe
@@ -743,6 +749,7 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
 
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "VSOCK" { return arm64_vsock.play(name, kit) }
   if family == "RAM" { return arm64_ram.play(name, kit) }
   if family == "VQ" { return arm64_vq.play(name, kit) }
   if family == "BLK" { return arm64_blk.play(name, kit) }
