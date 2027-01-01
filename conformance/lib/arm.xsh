@@ -61,6 +61,24 @@ export pure uart_read(ms = 2000) -> probe.Op { probe.Op(code: 67, a: ms) }
 ## Stores the virtual counter at address.
 export pure counter(address: Int) -> probe.Op { probe.Op(code: 68, a: address) }
 
+## The interrupt id of the EL1 virtual timer, a PPI: 27.
+export const TIMER_INTID = 27
+
+## Arms the EL1 virtual timer for ticks of the 24 MHz counter after now;
+## periodic repeats, and zero stops it.
+export pure timer(ticks: Int, periodic: Bool = false) -> probe.Op {
+  probe.Op(code: 23, a: ticks, b: TIMER_INTID, c: if periodic { 1 } else { 0 })
+}
+
+## Reports how many interrupts of intid were delivered to the guest.
+export pure irq_count(intid = TIMER_INTID) -> probe.Op { probe.Op(code: 11, a: intid) }
+
+## Waits until intid was delivered count times; reports ok or timeout after ms.
+export pure irq_wait(count = 1, intid = TIMER_INTID, ms = 2000) -> probe.Op { probe.Op(code: 12, a: intid, b: count, c: ms) }
+
+## Forgets the deliveries of intid.
+export pure irq_clear(intid = TIMER_INTID) -> probe.Op { probe.Op(code: 35, a: intid) }
+
 ## The serial port word the probe reads from the script header: the base and,
 ## with pl011 set, the flag that selects the PL011 register layout.
 export pure serial(base: Int, pl011: Bool = false) -> Int { base + (if pl011 { PL011_FLAG } else { 0 }) }

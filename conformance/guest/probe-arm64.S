@@ -26,6 +26,9 @@ _image:
 _start:
         adr     x19, script             // x19 = script block
         mov     sp, x19                 // stack grows down from the script
+        adr     x0, vectors             // EL1 IRQ vectors for the timer case
+        msr     vbar_el1, x0
+        isb
         ldr     x13, [x19, #24]         // serial: base in the low 32 bits, bit 32 PL011
         lsr     x14, x13, #32
         mov     w13, w13
@@ -340,6 +343,14 @@ loop:
         b.eq    op_uart_read
         cmp     w0, #68
         b.eq    op_counter
+        cmp     w0, #11
+        b.eq    op_irq_count
+        cmp     w0, #12
+        b.eq    op_irq_wait
+        cmp     w0, #23
+        b.eq    op_timer
+        cmp     w0, #35
+        b.eq    op_irq_clear
         mov     x1, x22
         // unknown
         adr     x2, m_unknown
@@ -703,6 +714,151 @@ op_counter:
         str     x27, [x24]
         b       loop
 
+// IRQ_COUNT: report how often interrupt id a was delivered.
+op_irq_count:
+        and     x1, x24, #255
+        adr     x2, irq_counts
+        add     x2, x2, x1, lsl #3
+        ldr     x1, [x2]
+        mov     x0, x22
+        bl      value
+        b       loop
+
+// IRQ_CLEAR: forget deliveries of interrupt id a.
+op_irq_clear:
+        and     x1, x24, #255
+        adr     x2, irq_counts
+        add     x2, x2, x1, lsl #3
+        str     xzr, [x2]
+        b       loop
+
+// IRQ_WAIT: wait up to c milliseconds until interrupt id a was delivered b times.
+op_irq_wait:
+        and     x4, x24, #255
+        adr     x5, irq_counts
+        add     x5, x5, x4, lsl #3
+        mrs     x6, cntfrq_el0
+        mul     x6, x6, x26
+        movz    x7, #1000
+        udiv    x6, x6, x7
+        mrs     x7, cntvct_el0
+        add     x6, x6, x7              // deadline
+1:      ldr     x7, [x5]
+        cmp     x7, x25
+        b.hs    2f
+        mrs     x8, cntvct_el0
+        cmp     x8, x6
+        b.lo    1b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+2:      mov     x0, x22
+        adr     x1, m_ok
+        bl      report
+        b       loop
+
+// TIMER: arm the EL1 virtual timer (PPI 27) for a ticks of the 24 MHz counter
+// after now, periodic when c is not zero; a zero stops it. The handler moves
+// the timer on so the interrupt line drops.
+op_timer:
+        cbnz    x24, 1f
+        msr     daifset, #2             // keep a late delivery out of the count
+        msr     cntv_ctl_el0, xzr       // ENABLE = 0
+        adr     x2, timer_mode
+        str     xzr, [x2]
+        msr     daifclr, #2
+        b       loop
+1:      bl      gic_enable
+        adr     x2, timer_interval
+        str     x24, [x2]
+        adr     x2, timer_mode
+        mov     x3, #1
+        mov     x4, #2
+        cmp     x26, #0
+        csel    x3, x4, x3, ne
+        str     x3, [x2]
+        mrs     x3, cntvct_el0
+        add     x3, x3, x24
+        msr     cntv_cval_el0, x3
+        mov     x3, #1                  // ENABLE = 1, IMASK = 0
+        msr     cntv_ctl_el0, x3
+        b       loop
+
+// gic_enable: bring up the GICv3 distributor, the CPU0 redistributor's PPI 27
+// and the EL1 CPU interface, then unmask IRQ.
+gic_enable:
+        movz    x0, #0xf000
+        movk    x0, #0x3fff, lsl #16    // GICD at 0x3fff0000
+        mov     w1, #0x13               // ARE_NS, EnableGrp1A, EnableGrp1
+        str     w1, [x0]
+        movz    x0, #0x0000
+        movk    x0, #0x3dff, lsl #16    // CPU0 redistributor at 0x3dff0000
+        ldr     w1, [x0, #0x14]         // GICR_WAKER
+        bic     w1, w1, #2              // ProcessorSleep = 0
+        str     w1, [x0, #0x14]
+        movz    x2, #0x4240
+        movk    x2, #0xf, lsl #16     // one million turns
+2:      ldr     w1, [x0, #0x14]
+        tst     w1, #4                  // ChildrenAsleep
+        b.eq    3f
+        subs    x2, x2, #1
+        b.ne    2b
+3:      movz    x0, #0x0000
+        movk    x0, #0x3e00, lsl #16    // its SGI frame at 0x3e000000
+        movn    w1, #0                  // Group 1
+        str     w1, [x0, #0x80]         // GICR_IGROUPR0
+        mov     w1, #0x08000000         // bit 27: EL1 virtual timer
+        str     w1, [x0, #0x100]        // GICR_ISENABLER0
+        isb
+        mrs     x0, icc_sre_el1
+        orr     x0, x0, #1
+        msr     icc_sre_el1, x0
+        isb
+        mov     x0, #255
+        msr     icc_pmr_el1, x0
+        msr     icc_bpr1_el1, xzr
+        msr     icc_ctlr_el1, xzr
+        mov     x0, #1
+        msr     icc_igrpen1_el1, x0
+        isb
+        msr     daifclr, #2
+        ret
+
+// The EL1 IRQ handler: count the interrupt id, then move the virtual timer on:
+// a periodic timer advances to its next deadline, a one-shot timer stops.
+irq_handler:
+        stp     x0, x1, [sp, #-16]!
+        stp     x2, x3, [sp, #-16]!
+        mrs     x0, icc_iar1_el1
+        and     w1, w0, #0x3ff
+        cmp     w1, #1023               // spurious
+        b.eq    9f
+        cmp     w1, #255
+        b.hi    9f
+        adr     x2, irq_counts
+        add     x2, x2, x1, lsl #3
+        ldr     x3, [x2]
+        add     x3, x3, #1
+        str     x3, [x2]
+        cmp     w1, #27
+        b.ne    8f
+        adr     x2, timer_mode
+        ldr     x3, [x2]
+        cmp     x3, #2
+        b.ne    7f
+        adr     x2, timer_interval
+        ldr     x3, [x2]
+        mrs     x2, cntv_cval_el0
+        add     x2, x2, x3
+        msr     cntv_cval_el0, x2
+        b       8f
+7:      msr     cntv_ctl_el0, xzr
+8:      msr     icc_eoir1_el1, x0
+9:      ldp     x2, x3, [sp], #16
+        ldp     x0, x1, [sp], #16
+        eret
+
 op_report:
         mov     x0, x1
         mov     x1, x2
@@ -750,6 +906,48 @@ m_wrong:        .asciz "wrong"
 m_nonzero:      .asciz "nonzero"
 m_timeout:      .asciz "timeout"
 m_arm64:        .asciz "protocol arm64"
+
+        .balign 8
+timer_interval: .quad   0
+timer_mode:     .quad   0
+irq_counts:     .space  256 * 8
+
+        .balign 2048
+vectors:
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       irq_handler
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+        .balign 0x80
+        b       vectors_hang
+vectors_hang:
+        b       vectors_hang
 
         .balign 4096
         .org    0x8000

@@ -1,4 +1,4 @@
-{"files": {"arm64-initramfs.cpio":"da17ba84bd067f7be9d6c3723dce25ef6f5758a94e519be416dd475b430aa235","asterinas-smoke.cpio.gz":"4764fc03a4bcb4f699c15edc3ce4662ada4d4980856056072bf96b5b48c81e42","asterinas.elf":"65b4f821f649ba3e89654d2eba2aa6483ed4d4a9230f4fdcbf30f8463e513925","init":"8be720f6ed6d1f6b025b8bb69d5a9049de78d51df30b6e0d526c5b0076ab870d","laputa-initramfs.cpio.gz":"10de9aefe5b20cb528cd5b579b50fdfcddfb75bb9db2597e663b24d771c063f9","laputa-root.ext2":"4a8d4e1533096fda7cd57fb6d847e9548410e64686d34a4a9f76a47c1f30f1f8","laputa.tar":"81b777b6397613dbbcaae3ecd833afa027dd705e0cdc3e0be5b748b0ef1f3be7","probe-arm64":"bd579c5fbcb42540bd6d2c5ce3fa98648a5b3e2e90405fe5943003e7e29bad25","probe-linux":"f6d45ea6d157624986d5b586c76ce390694110cc9e18a1ae905ed687de38a1c7","probe-pvh":"de4705e21779befd4dc500be7546679ceb3ad1c2e0e7326747874f3fa4fc29df","vmlinux-6.1.155":"e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2","vmlinux-6.1.155.aarch64":"e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"}, "cases": {
+{"files": {"arm64-initramfs.cpio":"da17ba84bd067f7be9d6c3723dce25ef6f5758a94e519be416dd475b430aa235","asterinas-smoke.cpio.gz":"4764fc03a4bcb4f699c15edc3ce4662ada4d4980856056072bf96b5b48c81e42","asterinas.elf":"65b4f821f649ba3e89654d2eba2aa6483ed4d4a9230f4fdcbf30f8463e513925","init":"8be720f6ed6d1f6b025b8bb69d5a9049de78d51df30b6e0d526c5b0076ab870d","laputa-initramfs.cpio.gz":"10de9aefe5b20cb528cd5b579b50fdfcddfb75bb9db2597e663b24d771c063f9","laputa-root.ext2":"4a8d4e1533096fda7cd57fb6d847e9548410e64686d34a4a9f76a47c1f30f1f8","laputa.tar":"81b777b6397613dbbcaae3ecd833afa027dd705e0cdc3e0be5b748b0ef1f3be7","probe-arm64":"4498b5d29fc28a89d83552651812288a6fbe7bdbb5418cb3aebae52a20918782","probe-linux":"f6d45ea6d157624986d5b586c76ce390694110cc9e18a1ae905ed687de38a1c7","probe-pvh":"de4705e21779befd4dc500be7546679ceb3ad1c2e0e7326747874f3fa4fc29df","vmlinux-6.1.155":"e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2","vmlinux-6.1.155.aarch64":"e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"}, "cases": {
 "L-X86:ABI/bad-layout": {"source":"firecracker","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","half header table: refused","half segment: refused","wrong order: refused"]},
 "L-X86:ABI/cancel": {"source":"firecracker","transcript":["await waiting: ok","signal TERM","exit 143"]},
 "L-X86:ABI/cleanup": {"source":"firecracker","transcript":["round 0","probe","one run","end","exit 0","round 1","probe","one run","end","exit 0","round 2","probe","one run","end","exit 0"]},
@@ -276,13 +276,15 @@
 "U:VQ/used-wrap": {"source":"contract","transcript":["0 0 none","2 2 none","used 2 [0:9 1:1 2:1] 2 [3:9 0:9]"]},
 "M-ARM:ABI/create": {"source":"contract","transcript":["probe","created","1=80000000","2=1","end","exit 0"]},
 "M-ARM:ABI/map": {"source":"contract","transcript":["probe","1=112233445566781c","2=44556678","4=00b2a100","6=ok","8=01","9=ok","end","exit 0"]},
-"M-ARM:ABI/registers": {"source":"contract","transcript":["probe","1=12345678","2=1","4=0","end","exit 0"]},
+"M-ARM:ABI/registers": {"source":"contract","transcript":["probe","1=12345678","2=1","4=0","end","exit 0"],"hosts":{"darwin-arm64":["probe","1=12345678","2=1","4=4","end","exit 0"]}},
 "M-ARM:ABI/run": {"source":"contract","transcript":["probe","1=ok","2=<secret 0>","5=000000000000002a","5=0000000000000054","5=000000000000007e","5=00000000000000a8","5=00000000000000d2","5=00000000000000fc","end","exit 0"]},
 "M-ARM:ABI/exit": {"source":"contract","transcript":["probe","0=10001","still running","end","exit 0"]},
 "M-ARM:ABI/cancel": {"source":"contract","transcript":["await waiting: ok","signal TERM","exit 143"]},
 "M-ARM:ABI/cleanup": {"source":"contract","transcript":["round 0","probe","one run","end","exit 0","round 1","probe","one run","end","exit 0","round 2","probe","one run","end","exit 0"]},
 "M-ARM:ABI/bad-layout": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused","offset: refused"]},
 "M-ARM:ABI/missing-capability": {"source":"contract","transcript":["refused"]},
-"M-ARM:BOOT-ARM/linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
+"M-ARM:ABI/interrupt": {"source":"contract","transcript":["probe","0=0","2=ok","4=ok","8=0","end","exit 0"]},
+"M-ARM:ABI/entitlement-refusal": {"source":"contract","transcript":["control: accepted","stripped: refused"]},
+"M-ARM:BOOT-ARM/hvf-linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
 "M-ARM:BOOT-ARM/invalid": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused"]}
 }}

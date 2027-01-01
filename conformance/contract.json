@@ -1064,7 +1064,20 @@
  "M-ARM:ABI/missing-capability": [
   "refused"
  ],
- "M-ARM:BOOT-ARM/linux": [
+ "M-ARM:ABI/interrupt": [
+  "probe",
+  "0=0",
+  "2=ok",
+  "4=ok",
+  "8=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:ABI/entitlement-refusal": [
+  "control: accepted",
+  "stripped: refused"
+ ],
+ "M-ARM:BOOT-ARM/hvf-linux": [
   "await xvmm init: ok",
   "exit 0"
  ],

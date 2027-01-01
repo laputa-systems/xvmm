@@ -1,5 +1,13 @@
 ##! The Apple Silicon virtualization boundary: VM, processors, memory, exits and
 ##! interrupts through the AArch64 probe guest (guest/probe-arm64.S).
+##!
+##! One case has a documented Hypervisor.framework deviation: ABI/registers
+##! reads CNTV_CTL_EL0 after writing 0 over CNTV_CVAL_EL0 = 0. Linux KVM stores
+##! the written value with ISTATUS cleared and computes ISTATUS only while ENABLE
+##! is set, so it reads 0; Hypervisor.framework computes ISTATUS on every read
+##! (CVAL 0 is in the past, so 4) and refuses CNTHCTL_EL2, so the monitor cannot
+##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
+##! value 0 stays the KVM witness.
 
 use arm
 use guest
@@ -79,11 +87,34 @@ proc invalid_kernel(kit: guest.Kit) -> Result[Str] {
   Ok(lines.join("\n"))
 }
 
+# The hypervisor entitlement is bound to the runtime's code signature: a copy
+# of the runtime signed again ad hoc with no entitlements is refused, while the
+# signed runtime boots the same probe image as the control. macOS has no other
+# way to run a binary without the entitlement.
+proc entitlement_refusal(kit: guest.Kit) -> Result[Str, Error] {
+  guest.prepare_arm64(kit, [probe.say("ran")])
+  let control = guest.finish(guest.start(kit, guest.Machine())?)?
+  let runtime = fp"{kit.subject.binds[0]}"
+  let source = kit.subject.binds[2]
+  let stripped = kit.dir / "runtime"
+  runtime.copy(to: stripped)?
+  stripped.chmod(0o755)
+  let argv = ["/usr/bin/codesign", "-s", "-", "--force", stripped.display()]
+  let done = run.capture --text --timeout=30s @argv
+  fail f"codesign could not re-sign the runtime copy: {done.stderr}" unless done.status.ok
+  let subject = session.Subject(
+    name: kit.subject.name, program: kit.subject.program,
+    binds: [stripped.display(), "/runtime", source, "/subject/src"],
+  )
+  let refused = guest.refusal(guest.start({...kit, subject: subject}, guest.Machine())?)?
+  Ok(f"control: {if "probe" in control { "accepted" } else { "refused" }}\nstripped: {refused}")
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
   if family == "BOOT-ARM" {
     match name {
-      "linux" => { return boot(kit) }
+      "hvf-linux" => { return boot(kit) }
       "invalid" => { return invalid_kernel(kit) }
       else => { fail f"no arm64 case {family}/{name}" }
     }
@@ -98,9 +129,17 @@ export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
       probe.write(arm.BASE + 64 * MIB - 8, 72623859790382850, width: 8), probe.read(arm.BASE + 64 * MIB - 1, width: 1),
       probe.check_zero(arm.SCRATCH + 8192, MIB),
     ], machine: guest.Machine(memory: 64))
+    # CNTV_CTL_EL0 reads 0 under KVM and 4 under Hypervisor.framework, which
+    # computes ISTATUS unconditionally; see the module doc and expected.json.
     "registers" => guest.play_arm64(kit, [
       arm.syswrite(arm.TPIDR, 305419896), arm.sysread(arm.TPIDR), arm.sysread(arm.CURRENT_EL),
       arm.syswrite(arm.CNTV_CTL, 0), arm.sysread(arm.CNTV_CTL),
+    ])
+    # The EL1 virtual timer (PPI 27) of the GICv3: one delivery, then a
+    # periodic stream, then stop, clear and stay quiet.
+    "interrupt" => guest.play_arm64(kit, [
+      arm.irq_count(), arm.timer(200000), arm.irq_wait(), arm.timer(200000, periodic: true),
+      arm.irq_wait(count: 20), arm.timer(0), arm.irq_clear(), probe.pause(20), arm.irq_count(),
     ])
     "run" => {
       let secret = guest.nonce(64)?
@@ -117,6 +156,7 @@ export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "cleanup" => cleanup(kit)
     "bad-layout" => bad_layout(kit)
     "missing-capability" => missing_capability(kit)
+    "entitlement-refusal" => entitlement_refusal(kit)
     else => fail f"no arm64 case {family}/{name}"
   }
 }

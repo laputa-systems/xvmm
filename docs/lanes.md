@@ -35,7 +35,7 @@ The reviewer reads every line and rejects a lane that does one of these.
 
 ## How a case works
 
-`conformance/cases/FAMILY.xsh` describes what is done to the monitor, `conformance/lib` holds the steps and `conformance/expected.json` the transcript. Most transcripts come from Firecracker v1.19.0; those of `conformance/contract.json` were written from [the parity contract](parity.md).
+`conformance/cases/FAMILY.xsh` describes what is done to the monitor, `conformance/lib` holds the steps and `conformance/expected.json` the transcript. Most transcripts come from Firecracker v1.19.0; those of `conformance/contract.json` were written from [the parity contract](parity.md). A case whose expected value differs on one grading host carries a `hosts` map in `expected.json` naming that host's transcript; the other hosts use `transcript`.
 
 The test guest runs a list of operations. A result line is `INDEX=VALUE`, where INDEX is the hexadecimal position of the operation in the list: `2a=01` is what operation 42 read. `guest/probe.c` defines every operation. `U` cases call your module directly through a program in `conformance/units`, so their transcript shows returned values and `Unsupported`, `Invalid`, `State`, `Guest` or `Host`.
 
