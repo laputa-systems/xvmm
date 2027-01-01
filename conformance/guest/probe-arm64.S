@@ -366,6 +366,8 @@ loop:
         b.eq    op_move
         cmp     w0, #41
         b.eq    op_wait_reach
+        cmp     w0, #25
+        b.eq    op_run_cpu
         mov     x1, x22
         // unknown
         adr     x2, m_unknown
@@ -735,18 +737,21 @@ put_q:
 // START_CPU: bring up processor a with PSCI CPU_ON and wait up to a second for
 // its entry to report ready.
 op_start_cpu:
-        adr     x1, cpu_ready
-        str     xzr, [x1]
+        mov     x27, x24                // target id
+        mov     x0, #40
+        madd    x9, x27, x0, xzr
+        adr     x1, work
+        add     x9, x1, x9
+        str     xzr, [x9]               // ready = 0
         movz    w0, #0x0003
         movk    w0, #0xc400, lsl #16    // PSCI CPU_ON_64
-        mov     x1, x24                 // target affinity
+        mov     x1, x27                 // target affinity
         adr     x2, cpu_entry
-        mov     x3, #0
+        mov     x3, x27                 // context: the processor id
         hvc     #0
         mrs     x6, cntfrq_el0
         mrs     x7, cntvct_el0
         add     x6, x6, x7
-        adr     x9, cpu_ready
 1:      ldr     x10, [x9]
         cbnz    x10, 2f
         mrs     x11, cntvct_el0
@@ -761,13 +766,47 @@ op_start_cpu:
         bl      report
         b       loop
 
-// The entry of a started processor: report ready and wait.
+// The entry of a started processor: report ready, then wait for a run request
+// from RUN_CPU and add one to the word at its address count times.
 cpu_entry:
-        adr     x1, cpu_ready
+        adr     x19, work
+        mov     x1, #40
+        madd    x19, x0, x1, x19        // &work[id]
         mov     x2, #1
-        str     x2, [x1]
-1:      wfi
+        str     x2, [x19]               // ready = 1
+        mov     x20, #0                 // requests taken
+1:      ldr     x3, [x19, #8]           // go
+        cmp     x3, x20
+        b.eq    1b
+        mov     x20, x3
+        ldr     x4, [x19, #24]          // address
+        ldr     x5, [x19, #32]          // count
+3:      cbz     x5, 4f
+        ldr     x6, [x4]
+        add     x6, x6, #1
+        str     x6, [x4]
+        subs    x5, x5, #1
+        b.ne    3b
+4:      str     x20, [x19, #16]         // done = requests taken
         b       1b
+
+// RUN_CPU: make processor a add one to the word at b, c times.
+op_run_cpu:
+        adr     x9, work
+        mov     x0, #40
+        madd    x9, x24, x0, x9
+        ldr     x1, [x9]                // ready
+        cbz     x1, 1f
+        str     x25, [x9, #24]
+        str     x26, [x9, #32]
+        ldr     x2, [x9, #8]
+        add     x2, x2, #1
+        str     x2, [x9, #8]            // take one more request
+        b       loop
+1:      mov     x0, x22
+        adr     x1, m_absent
+        bl      report
+        b       loop
 
 op_repeat:
         movz    x4, #0x0001, lsl #16
@@ -1099,6 +1138,9 @@ gic_enable:
         movk    x0, #0x3fff, lsl #16    // GICD at 0x3fff0000
         movn    w1, #0
         str     w1, [x0, #0x84]         // GICD_IGROUPR1: intids 32 to 63
+        movz    w1, #0xaaaa             // edge for each pair of the 16 SPIs
+        movk    w1, #0xaaaa, lsl #16
+        str     w1, [x0, #0xc04]        // GICD_ICFGR1: intids 32 to 47 edge triggered
         movz    w1, #0x3fc              // bits 2 to 9
         str     w1, [x0, #0x104]        // GICD_ISENABLER1: intids 32 to 63
         movz    x2, #0x420
@@ -1324,6 +1366,7 @@ m_differs:      .asciz "differs"
 m_wrong:        .asciz "wrong"
 m_nonzero:      .asciz "nonzero"
 m_timeout:      .asciz "timeout"
+m_absent:       .asciz "absent"
 m_arm64:        .asciz "protocol arm64"
 m_protocol_dtb: .asciz "protocol dtb "
 m_command:      .asciz "command "
@@ -1341,7 +1384,7 @@ timer_interval: .quad   0
 timer_mode:     .quad   0
 irq_counts:     .space  256 * 8
 fdt_ptr:        .quad   0
-cpu_ready:      .quad   0
+work:           .space  8 * 40         // ready, go, done, address, count per processor
 info_state:     .space  40              // bootargs, initrd start/end, memory addr/size
 
         .balign 2048

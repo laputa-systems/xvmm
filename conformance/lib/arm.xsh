@@ -68,6 +68,10 @@ export const TIMER_INTID = 27
 ## processor runs its entry, reports ready and waits.
 export pure start_cpu(id: Int) -> probe.Op { probe.Op(code: 24, a: id) }
 
+## Makes the started processor id add one to the word at address count times,
+## reports absent when the processor was not started.
+export pure run_cpu(id: Int, address: Int, count: Int) -> probe.Op { probe.Op(code: 25, a: id, b: address, c: count) }
+
 ## Arms the EL1 virtual timer for ticks of the 24 MHz counter after now;
 ## periodic repeats, and zero stops it.
 export pure timer(ticks: Int, periodic: Bool = false) -> probe.Op {
