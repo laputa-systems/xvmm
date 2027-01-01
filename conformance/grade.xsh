@@ -14,7 +14,7 @@ use lib.host
 use player
 
 type Row = {profile: Str, id: Str, reference: Str, expected: Str, observed: Str, artifact: Str, outcome: Str, reason: Str, applicable: Bool}
-type Report = {cases: List[Row]}
+type Report = {cases: List[Row], derived: Map[Str] = {}}
 
 const CORPUS = ["blocked.json", "contract.json", "expected.json", "fixtures.json", "plan.json", "upstream.tsv"]
 const SECOND = 1000000000
@@ -89,12 +89,16 @@ for index in range(long.len()) { results[long[index]] = slow[index] }
 let fast = player.play(subject, files, [evidence.name(id) for id in ordinary], jobs: 6, deadline:)?
 for index in range(ordinary.len()) { results[ordinary[index]] = fast[index] }
 
-# Frozen cases of the other grading host are played there, and their rows come back.
-proc aboard() -> Result[Map[Row], Error] {
+# Frozen cases of the other grading host are played there, and their rows and
+# derived evidence come back.
+type Remote = {rows: Map[Row], derived: Map[Str]}
+
+proc aboard() -> Result[Remote, Error] {
   let peer = peer_of(here)
   let outbound = [id for id in ids if evidence.owner(profile_of(id)) == peer and id in frozen.cases]
   var rows: Map[Row] = {}
-  if only or outbound.is_empty() { return Ok(rows) }
+  var proven: Map[Str] = {}
+  if only or outbound.is_empty() { return Ok(Remote(rows:, derived: proven)) }
   let name = env.get(peer_name(peer)) ?? ""
   if name == "" { fail f"set {peer_name(peer)} to the {peer} host that grades {outbound.len()} frozen cases" }
   let captured = host.capture_on(name, peer, home, tree, "grade.xsh", ["candidate", head, "", HOST_ONLY])?
@@ -105,9 +109,17 @@ proc aboard() -> Result[Map[Row], Error] {
     if id in outbound { rows[id] = row }
   }
   fail f"{name} graded {rows.len()} of {outbound.len()} cases sent to it" unless rows.len() == outbound.len()
-  Ok(rows)
+  for {key, value} in report.derived { fail f"both hosts reported derived {key}" if key in proven
+    proven[key] = value }
+  Ok(Remote(rows:, derived: proven))
 }
-let abroad = aboard()?
+let remote = aboard()?
+let abroad = remote.rows
+let all_derived: Map[Str] = if remote.derived.is_empty() { derived } else if derived.is_empty() { remote.derived } else {
+  var merged = derived
+  for {key, value} in remote.derived { merged[key] = value }
+  merged
+}
 
 proc row(id: Str) -> Result[Row] {
   let profile = profile_of(id)
@@ -144,4 +156,4 @@ if let digest = monitor.derived {
     exit 2
   }
 }
-print (json.encode({version: 1, evaluator: digest_of(sources)?, corpus: digest_of(corpus)?, subject: head, derived: derived, cases: [row(id)? for id in ids]})?)
+print (json.encode({version: 1, evaluator: digest_of(sources)?, corpus: digest_of(corpus)?, subject: head, derived: all_derived, cases: [row(id)? for id in ids]})?)

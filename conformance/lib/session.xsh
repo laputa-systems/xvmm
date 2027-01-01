@@ -131,6 +131,8 @@ proc sandbox_profile(subject: Subject, dir: Path, homes: List[Str], allowance: A
   # listeners anywhere, and the vsock cases have it connect to the harness
   # listener inside its case directory. Anything over the network stack is
   # denied.
+  # A network grant on Apple Silicon is the host's own network; there is no
+  # isolated namespace to hand over.
   if !allowance.network {
     lines += [
       "(deny network*)",
@@ -138,11 +140,14 @@ proc sandbox_profile(subject: Subject, dir: Path, homes: List[Str], allowance: A
       f"(allow network-outbound (local unix (subpath \"{work.display()}\")))",
     ]
   }
+  # Nothing under the home directories is readable except what the monitor
+  # needs: a candidate cannot reach the evaluator corpus, its own output, the
+  # runtime assets or the state. Other users' homes are closed as well.
+  let users = if home.ends_with("/") { home } else { fp"{home.parent()}" }
   lines += [
-    f"(deny file-read* (subpath \"{home / ".cache/xvmm"}\"))",
-    f"(deny file-read* (subpath \"{home / ".local/state/xvmm"}\"))",
+    f"(deny file-read* (subpath \"{users.display()}\"))",
+    f"(allow file-read-metadata (subpath \"{users.display()}\"))",
   ]
-  for entry in homes { lines += [f"(deny file-read* (subpath \"{entry}\"))"] }
   lines += [
     f"(allow file-read* (subpath \"{runtime.parent().display()}\"))",
     f"(allow file-read* (subpath \"{source.display()}\"))",
@@ -166,8 +171,11 @@ export proc open(subject: Subject, dir: Path, words: List[Str], allowance: Allow
     let program = [darwin_bind(subject, part) for part in subject.program[1..]]
     let homes = evaluator_dirs()?
     let profile = sandbox_profile(subject, dir, homes, allowance)?
-    let line = ["/usr/bin/sandbox-exec", "-p", profile, runtime, @program, @words]
-    let opened = env ({XSH_MODULE_PATH: modules}) { enclosed(dir, [@prefix, @line])? }?
+    # The monitor gets a cleared environment: only its module path, its home
+    # and a basic PATH.
+    let line = ["/usr/bin/env", "-i", f"XSH_MODULE_PATH={modules}", f"HOME={env.get("HOME")?}", "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+                "/usr/bin/sandbox-exec", "-p", profile, runtime, @program, @words]
+    let opened = enclosed(dir, [@prefix, @line])?
     return Ok(opened)
   }
   let sandbox = ["/usr/bin/bwrap", @arguments(subject, dir, words, allowance, shared)?]

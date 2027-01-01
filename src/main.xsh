@@ -100,7 +100,9 @@ proc close_open(number: Int) -> Result[Unit, Error] {
 proc close_inherited() -> Result[Unit, Error] {
   var numbers: List[Int] = []
   # Apple Silicon has no /proc: every descriptor number above the standard
-  # streams is inspected instead, and one that is absent is skipped.
+  # streams up to the open-file soft limit is inspected instead, and one that
+  # is absent is skipped. Without a finite limit the descriptors are unknown and
+  # the monitor stops.
   match fs.children(p"/proc/self/fd") {
     Ok(entries) => {
       for entry in entries {
@@ -111,7 +113,14 @@ proc close_inherited() -> Result[Unit, Error] {
         }
       }
     }
-    Err(_) => { for number in range(3, 4096) { numbers += [number] } }
+    Err(_) => {
+      var limit: Int? = null
+      for item in process.rlimits()? {
+        if item.resource == "nofile" { limit = item.soft }
+      }
+      guard let bound = limit else { return Err(error.failure("no open-file limit to scan inherited descriptors")) }
+      for number in range(3, bound) { numbers += [number] }
+    }
   }
   let settled = numbers |> par-map(jobs: 2, settle: true) { |number| close_open(number)? } |> collect
   for item in settled { let _ = item? }
