@@ -1077,6 +1077,51 @@
   "control: accepted",
   "stripped: refused"
  ],
+ "M-ARM:CFG/version": [
+  "--version: exit 0, output true",
+  "--version --no-api: exit 0, output true",
+  "--versions: exit 153, output true",
+  "--help: exit 0, output true"
+ ],
+ "M-ARM:CFG/no-api": [
+  "probe",
+  "ran",
+  "end",
+  "exit 0",
+  "sockets 0",
+  "--no-api: exit 153, output true"
+ ],
+ "M-ARM:CFG/invalid": [
+  "control: accepted",
+  "empty: refused",
+  "not JSON: refused",
+  "cut: refused",
+  "list: refused",
+  "trailing: refused",
+  "text for number: refused",
+  "fraction: refused",
+  "null section: refused",
+  "drive list: refused",
+  "NUL: refused"
+ ],
+ "M-ARM:CFG/duplicate": [
+  "control: accepted",
+  "section: refused",
+  "field: refused",
+  "drive: accepted",
+  "root: refused"
+ ],
+ "M-ARM:CFG/unknown": [
+  "control: accepted",
+  "machine field: refused",
+  "boot field: refused",
+  "drive: accepted",
+  "drive field: refused",
+  "--unknown: exit 153, output true",
+  "word: exit 153, output true",
+  "--api-sock: exit 153, output true",
+  "-x: exit 153, output true"
+ ],
  "M-ARM:BOOT-ARM/hvf-linux": [
   "await xvmm init: ok",
   "exit 0"

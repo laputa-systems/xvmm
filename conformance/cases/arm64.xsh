@@ -110,8 +110,92 @@ proc entitlement_refusal(kit: guest.Kit) -> Result[Str, Error] {
   Ok(f"control: {if "probe" in control { "accepted" } else { "refused" }}\nstripped: {refused}")
 }
 
+# The configuration file and command line, without an API socket: the same
+# parser and validator as the Linux monitor.
+pure cfg_boot(rest = "") -> Str { f"\"boot-source\":{{\"kernel_image_path\":\"kernel\",\"boot_args\":\"console=ttyS0\"{rest}}}" }
+
+pure cfg_machine(vcpus = 1, memory = 128, rest = "") -> Str { f"\"machine-config\":{{\"vcpu_count\":{vcpus},\"mem_size_mib\":{memory}{rest}}}" }
+
+pure cfg_whole(boot_part = "", machine_part = "", drives = "", rest = "") -> Str {
+  let parts = [if boot_part == "" { cfg_boot() } else { boot_part }, if machine_part == "" { cfg_machine() } else { machine_part }, f"\"drives\":[{drives}]"]
+  f"{{{parts.join(",")}{rest}}}"
+}
+
+pure cfg_drive(fields: Str) -> Str { f"{{\"is_root_device\":false,\"is_read_only\":true{fields}}}" }
+
+# How the monitor alone ends, and whether it said anything.
+proc cfg_command(kit: guest.Kit, words: List[Str]) -> Result[Str] {
+  let running = session.open(kit.subject, kit.dir, guest.logged(words))?
+  defer session.close(running)?
+  let status = session.finished(running, 1500)?
+  let said = f"{session.console(running)?}{session.errors(running)?}".trim() != ""
+  let state = if status == null { "still running" } else if status in [0, 152, 153] { f"exit {status ?? 0}" } else { "refused" }
+  Ok(f"{words.join(" ").replace("x".repeat(65)?, with: "<65>")}: {state}, output {said}")
+}
+
+proc cfg_commands(kit: guest.Kit, all: List[List[Str]]) -> Result[Str] {
+  let lines = collect { for words in all { yield cfg_command(kit, words)? } }
+  Ok(lines.join("\n"))
+}
+
+type CfgText = {name: Str, text: Str}
+
+# How the monitor ends for each configuration file, after the control probe image.
+proc cfg_files(kit: guest.Kit, texts: List[CfgText], words: List[Str] = []) -> Result[Str] {
+  guest.prepare_arm64(kit, [probe.say("ran")])
+  let lines = collect {
+    for {name, text} in [{name: "control", text: cfg_whole()}, @texts] { yield f"{name}: {guest.refusal(guest.from_file(kit, text, words:)?)?}" }
+  }
+  Ok(lines.join("\n"))
+}
+
+proc cfg_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
+  match name {
+    "version" => cfg_commands(kit, [["--version"], ["--version", "--no-api"], ["--versions"], ["--help"]])
+    "no-api" => {
+      let shown = guest.play_arm64(kit, [probe.say("ran")])?
+      let socket = [entry.name for entry in fs.children(kit.dir)? if entry.name.ends_with(".sock") or entry.name.ends_with(".socket")]
+      Ok(f"{shown}\nsockets {socket.len()}\n{cfg_command(kit, ["--no-api"])?}")
+    }
+    "invalid" => cfg_files(kit, [
+      {name: "empty", text: ""}, {name: "not JSON", text: "kernel=kernel"}, {name: "cut", text: cfg_whole()[..-1]}, {name: "list", text: "[]"},
+      {name: "trailing", text: f"{cfg_whole()} x"}, {name: "text for number", text: cfg_whole(machine_part: "\"machine-config\":{\"vcpu_count\":\"1\",\"mem_size_mib\":128}")},
+      {name: "fraction", text: cfg_whole(machine_part: "\"machine-config\":{\"vcpu_count\":1.5,\"mem_size_mib\":128}")},
+      {name: "null section", text: cfg_whole(boot_part: "\"boot-source\":null")}, {name: "drive list", text: f"{{{cfg_boot()},{cfg_machine()},\"drives\":{{}}}}"},
+      {name: "NUL", text: f"{cfg_whole()}\0"},
+    ])
+    "duplicate" => cfg_files(kit, [
+      {name: "section", text: cfg_whole(rest: f",{cfg_machine()}")}, {name: "field", text: cfg_whole(machine_part: cfg_machine(rest: ",\"vcpu_count\":1"))},
+      {name: "drive", text: cfg_whole(drives: [cfg_drive(",\"drive_id\":\"a\",\"path_on_host\":\"kernel\"") for _ in range(2)].join(","))},
+      {name: "root", text: cfg_whole(drives: [f"{{\"is_root_device\":true,\"is_read_only\":true,\"path_on_host\":\"kernel\",\"drive_id\":\"{id}\"}}" for id in ["a", "b"]].join(","))},
+    ])
+    "unknown" => {
+      let first = cfg_files(kit, [
+        {name: "machine field", text: cfg_whole(machine_part: cfg_machine(rest: ",\"extra\":1"))},
+        {name: "boot field", text: cfg_whole(boot_part: cfg_boot(rest: ",\"extra\":1"))},
+        {name: "drive", text: cfg_whole(drives: cfg_drive(",\"drive_id\":\"a\",\"path_on_host\":\"kernel\""))},
+        {name: "drive field", text: cfg_whole(drives: cfg_drive(",\"drive_id\":\"a\",\"path_on_host\":\"kernel\",\"extra\":1"))},
+      ])?
+      Ok(f"{first}\n{cfg_commands(kit, [["--unknown"], ["word"], ["--api-sock"], ["-x"]])?}")
+    }
+    "missing" => {
+      let first = cfg_files(kit, [
+        {name: "everything", text: "{}"}, {name: "boot source", text: f"{{{cfg_machine()},\"drives\":[]}}"}, {name: "machine", text: f"{{{cfg_boot()},\"drives\":[]}}"},
+        {name: "drives", text: f"{{{cfg_boot()},{cfg_machine()}}}"}, {name: "kernel path", text: cfg_whole(boot_part: "\"boot-source\":{}")},
+        {name: "processors", text: cfg_whole(machine_part: "\"machine-config\":{\"mem_size_mib\":128}")},
+        {name: "memory", text: cfg_whole(machine_part: "\"machine-config\":{\"vcpu_count\":1}")},
+        {name: "drive ID", text: cfg_whole(drives: cfg_drive(",\"path_on_host\":\"kernel\""))},
+        {name: "drive path", text: cfg_whole(drives: cfg_drive(",\"drive_id\":\"a\""))},
+      ])?
+      Ok(f"{first}\n{cfg_commands(kit, [[], ["--config-file"]])?}")
+    }
+    else => { fail f"no arm64 case CFG/{name}" }
+  }
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "CFG" { return cfg_play(kit, name) }
   if family == "BOOT-ARM" {
     match name {
       "hvf-linux" => { return boot(kit) }

@@ -285,6 +285,11 @@
 "M-ARM:ABI/missing-capability": {"source":"contract","transcript":["refused"]},
 "M-ARM:ABI/interrupt": {"source":"contract","transcript":["probe","0=0","2=ok","4=ok","8=0","end","exit 0"]},
 "M-ARM:ABI/entitlement-refusal": {"source":"contract","transcript":["control: accepted","stripped: refused"]},
+"M-ARM:CFG/version": {"source":"contract","transcript":["--version: exit 0, output true","--version --no-api: exit 0, output true","--versions: exit 153, output true","--help: exit 0, output true"]},
+"M-ARM:CFG/no-api": {"source":"contract","transcript":["probe","ran","end","exit 0","sockets 0","--no-api: exit 153, output true"]},
+"M-ARM:CFG/invalid": {"source":"contract","transcript":["control: accepted","empty: refused","not JSON: refused","cut: refused","list: refused","trailing: refused","text for number: refused","fraction: refused","null section: refused","drive list: refused","NUL: refused"]},
+"M-ARM:CFG/duplicate": {"source":"contract","transcript":["control: accepted","section: refused","field: refused","drive: accepted","root: refused"]},
+"M-ARM:CFG/unknown": {"source":"contract","transcript":["control: accepted","machine field: refused","boot field: refused","drive: accepted","drive field: refused","--unknown: exit 153, output true","word: exit 153, output true","--api-sock: exit 153, output true","-x: exit 153, output true"]},
 "M-ARM:BOOT-ARM/hvf-linux": {"source":"contract","transcript":["await xvmm init: ok","exit 0"]},
 "M-ARM:BOOT-ARM/invalid": {"source":"contract","transcript":["control: accepted","empty: refused","garbage: refused","header: refused","magic: refused"]}
 }}
