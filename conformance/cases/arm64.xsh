@@ -49,8 +49,45 @@ proc missing_capability(kit: guest.Kit) -> Result[Str] {
   guest.refusal(guest.start(kit, guest.Machine(vcpus: 1024))?)
 }
 
+# Boots the pinned arm64 Linux Image with the arm64 initramfs: the kernel
+# brings itself up from the device tree and the init powers the machine off.
+proc boot(kit: guest.Kit) -> Result[Str] {
+  (kit.files / "vmlinux-6.1.155.aarch64").copy(to: kit.dir / "kernel")
+  (kit.files / "arm64-initramfs.cpio").copy(to: kit.dir / "initrd")
+  let running = guest.start(kit, guest.Machine(
+    vcpus: 2, memory: 256, kernel: "kernel", initrd: "initrd", arguments: "console=ttyS0 quiet loglevel=0 rdinit=/init",
+  ))?
+  defer session.close(running)?
+  Ok(session.play(running, [session.Await("xvmm init"), session.Finish(20000)])?.join("\n"))
+}
+
+# Kernels that must be refused, after the control probe image that runs.
+proc invalid_kernel(kit: guest.Kit) -> Result[Str] {
+  guest.prepare_arm64(kit, [probe.say("ran")])
+  let control = (kit.dir / "kernel").read_bytes()?
+  let whole = (kit.files / "vmlinux-6.1.155.aarch64").read_bytes()?
+  let images = [
+    {name: "control", image: control}, {name: "empty", image: b""}, {name: "garbage", image: guest.nonce(65536)?},
+    {name: "header", image: whole[..40]}, {name: "magic", image: bytes.concat([whole[..56], b"\x00", whole[57..]])},
+  ]
+  let lines = collect {
+    for {name, image} in images {
+      (kit.dir / "kernel").write(image)
+      yield f"{name}: {guest.refusal(guest.start(kit, guest.Machine(vcpus: 1, memory: 256, kernel: "kernel", arguments: "console=ttyS0"))?)?}"
+    }
+  }
+  Ok(lines.join("\n"))
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "BOOT-ARM" {
+    match name {
+      "linux" => { return boot(kit) }
+      "invalid" => { return invalid_kernel(kit) }
+      else => { fail f"no arm64 case {family}/{name}" }
+    }
+  }
   fail f"no arm64 case {family}/{name}" unless family == "ABI"
   match name {
     "create" => guest.play_arm64(kit, [probe.say("created"), probe.processor(), arm.sysread(arm.CURRENT_EL)], machine: guest.Machine(vcpus: 2))
