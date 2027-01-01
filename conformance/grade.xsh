@@ -75,7 +75,7 @@ let known = [id for id in mine if id in frozen.cases]
 let long = [id for id in known if id.starts_with(LONG)]
 let ordinary = [id for id in known if ! id.starts_with(LONG)]
 
-proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == frozen.cases[id].transcript }
+proc matches(id: Str, played: player.Played) -> Bool { played.failure == "" and played.transcript.lines() == evidence.expected_for(frozen.cases[id], here) }
 
 var results: Map[player.Played] = {}
 let deadline = begun + START_DEADLINE * SECOND
@@ -113,7 +113,8 @@ proc row(id: Str) -> Result[Row] {
     return Ok(Row(profile:, id: name, reference: evidence.digest(f"nothing recorded for {id}"), expected: RECORDED, observed: "", artifact: "", outcome: "blocked", reason:, applicable: true))
   }
   if id in abroad { return Ok(abroad[id]) }
-  let reference = evidence.digest(expected.transcript.join("\n"))
+  let wanted = evidence.expected_for(expected, here)
+  let reference = evidence.digest(wanted.join("\n"))
   guard let played = results.get(id) else {
     let reason = if evidence.owner(profile) == "" { evidence.blocked(reasons, id) ?? "no host grades this profile" } else { f"the {evidence.owner(profile)} host grades this case" }
     return Ok(Row(profile:, id: name, reference:, expected: RECORDED, observed: "", artifact: "", outcome: "blocked", reason:, applicable: true))
@@ -127,7 +128,7 @@ proc row(id: Str) -> Result[Row] {
   }
   Ok(Row(
     profile:, id: name, reference:, expected: RECORDED, observed: "another transcript", artifact: evidence.digest(played.transcript), outcome: "incorrect",
-    reason: evidence.difference(expected.transcript.join("\n"), played.transcript), applicable: true,
+    reason: evidence.difference(wanted.join("\n"), played.transcript), applicable: true,
   ))
 }
 

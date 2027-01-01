@@ -10,8 +10,10 @@ export type Pin = {commit: Str, sha256: Str}
 export type Runtime = {commit: Str, sha256: Str, hosts: Map[Pin]}
 
 ## Where an expectation comes from: "firecracker" when the reference printed it,
-## "contract" when it was written from docs/parity.md.
-export type Expected = {source: Str, transcript: List[Str]}
+## "contract" when it was written from docs/parity.md. hosts holds, for a case
+## whose expected value depends on the grading host, the transcript that host
+## requires; other hosts use transcript.
+export type Expected = {source: Str, transcript: List[Str], hosts: Map[List[Str]]? = null}
 
 ## The frozen expectations and the digests of the guest files they were taken with.
 export type Frozen = {files: Map[Str], cases: Map[Expected]}
@@ -51,6 +53,15 @@ export pure owner(profile: Str) -> Str {
 
 ## Reads the frozen expectations of an evaluator tree.
 export proc frozen(home: Path) -> Result[Frozen, Error] { json.read(home / "expected.json")?.require_exact(Frozen) }
+
+## What a case must print on a grading host: the transcript expected.hosts names
+## for it, and expected.transcript where the host has none.
+export pure expected_for(expected: Expected, host: Str) -> List[Str] {
+  if let hosts = expected.hosts {
+    if let Ok(lines) = hosts.get(host) { return lines }
+  }
+  expected.transcript
+}
 
 ## All required case IDs of an evaluator tree, with their profiles.
 export proc required(home: Path) -> Result[List[Str], Error] {

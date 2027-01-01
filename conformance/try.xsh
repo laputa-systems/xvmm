@@ -54,7 +54,7 @@ var matching = 0
 for index in range(playable.len()) {
   let {transcript, failure, errors, ms, ..} = results[index]
   let id = playable[index]
-  let expected = frozen.cases[id].transcript
+  let expected = evidence.expected_for(frozen.cases[id], evidence.host()?)
   if failure == "" and transcript.lines() == expected {
     matching += 1
     print f"ok {id} ({ms} ms)"

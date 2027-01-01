@@ -10,6 +10,7 @@ let home = process.script_path()?.resolve()?.parent()
 let files = evidence.files(home)?
 let written = json.read(home / "contract.json")?.require(Map[List[Str]])?
 let reasons = json.read(home / "blocked.json")?.require(Map[Str])?
+let previous = evidence.frozen(home)?
 let ids = [id for id in evidence.required(home)? if evidence.blocked(reasons, id) == null]
 let recorded = [id for id in ids if id not in written]
 let unknown = [f"contract.json has the unknown case {id}" for id in written.keys() if id not in ids]
@@ -28,7 +29,12 @@ for index in range(recorded.len()) {
   if transcript != again { problems += [f"{id} differs between two runs\n-- first\n{transcript}\n-- second\n{again}"] }
   cases[id] = evidence.Expected(source: "firecracker", transcript: transcript.lines())
 }
-for {key, value} in written { cases[key] = evidence.Expected(source: "contract", transcript: value) }
+for {key, value} in written {
+  # A contract case keeps the per-host transcripts of the expectations it replaces.
+  var hosts: Map[List[Str]]? = null
+  if let Ok(before) = previous.cases.get(key) { hosts = before.hosts }
+  cases[key] = evidence.Expected(source: "contract", transcript: value, hosts:)
+}
 if ! problems.is_empty() {
   eprint (problems.join("\n"))
   exit 1
