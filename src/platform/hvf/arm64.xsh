@@ -66,7 +66,7 @@ type Pending = {device: Int, queue: Int}
 
 # The machine: the framework VM, guest RAM, the serial port state, the CPUs and
 # the virtio devices with their transports.
-type Board = {vm: hvf.Vm, memory: guest.Memory, uart: uart.Uart, cpus: List[Cpu], slots: List[Slot], bus: List[transport.Transport], pending: List[Pending] = []}
+type Board = {vm: hvf.Vm, memory: guest.Memory, uart: uart.Uart, cpus: List[Cpu], slots: List[Slot], bus: List[transport.Transport], pending: List[Pending] = [], lines: List[Int] = []}
 
 # What one handled event leaves: the board and the monitor's exit status, if the
 # machine ended.
@@ -216,9 +216,11 @@ proc notify(board: Board, device: Int, queue: Int) -> Result[Board, Error] {
   let updated = {...board, slots: with_slot(board.slots, device, done.device), pending}
   if done.interrupts.is_empty() { return Ok(updated) }
   let bus = with_bus(updated.bus, device, transport.interrupted({...updated.bus[device], queues: done.queues}))
-  # The virtio-mmio line is level-high: asserted until the driver acks the status.
+  # Assert the SPI line; the monitor drops it once the guest had a chance to
+  # take the pending interrupt, so one notification raises one interrupt while
+  # the status stays readable until the driver acknowledges it.
   hvf.set_spi(updated.vm, layout.virtio_intid(device), true)?
-  Ok({...updated, bus: bus})
+  Ok({...updated, bus: bus, lines: [@updated.lines, device]})
 }
 
 # The board after a transport event: activation validates the configured queues,
@@ -252,14 +254,9 @@ pure pack_guest(value: Int, size: Int) -> Result[Bytes, Error] {
 # A guest access to the virtio-mmio frames.
 proc virtio_access(board: Board, device: Int, offset: Int, size: Int, write: Bool, value: Int) -> Result[Acted, Error] {
   if write {
-    let before = board.bus[device]
-    let done = transport.write(before, offset, pack_guest(value, size)?)?
+    let done = transport.write(board.bus[device], offset, pack_guest(value, size)?)?
     let updated = {...board, bus: with_bus(board.bus, device, done.transport)}
     let after = after_event(updated, device, done.event)?
-    # The driver acknowledged the interrupt: the line drops when no status remains.
-    if before.interrupt != 0 and after.bus[device].interrupt == 0 {
-      hvf.set_spi(after.vm, layout.virtio_intid(device), false)?
-    }
     return Ok(Acted(board: after, value: 0))
   }
   let data = transport.read(board.bus[device], block.configuration(board.slots[device].model), offset, size)?
@@ -623,7 +620,13 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
           resumed = with_cpu(resumed, index, {...cpu, running: true})
         }
       }
-      current = {...current, board: {...machine, cpus: resumed}}
+      var board = {...machine, cpus: resumed}
+      if !board.lines.is_empty() {
+        let _ = unix.poll_fds([], timeout: 1ms)?
+        for device in board.lines { hvf.set_spi(board.vm, layout.virtio_intid(device), false)? }
+        board = {...board, lines: []}
+      }
+      current = {...current, board: board}
     }
     var waits: List[Wait] = []
     if let api = current.server {
