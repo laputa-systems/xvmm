@@ -9,6 +9,13 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! CFG drive-ro, drive-rw, update and limits and API put-drive and patch-drive
+##! run with the arm64 block device: a running machine swaps a drive backing
+##! (PATCH /drives/{id}), which pulses the device line and moves the transport
+##! generation, and the driver sees the new capacity and bytes. Their
+##! transcripts are this board's contract (its device-tree info lines and the
+##! arm64 operation indices).
+##!
 ##! The RAM family runs on the arm64 probe (cases/arm64_ram): the device buffers
 ##! sit in the arm64 RAM and the arm64 board's RAM is one contiguous range from
 ##! arm.BASE, so `hole` checks both of its ends instead of the x86 low/high
@@ -73,11 +80,15 @@ use cases.api
 use cases.arm64_blk
 use cases.arm64_ram
 use cases.arm64_vq
+use disk_arm as disk
 use guest
 use probe
 use session
+use virtio_arm as virtio
 
 const MIB = 1048576
+
+pure at(index: Int) -> Int { virtio.DATA + index * 65536 }
 
 proc cancel(kit: guest.Kit) -> Result[Str] {
   guest.prepare_arm64(kit, [probe.say("waiting"), probe.pause(60000)])
@@ -303,8 +314,53 @@ proc cfg_wrong_state(kit: guest.Kit) -> Result[Str] {
   ])
 }
 
+# A drive through the block device: read-only or writable, with a root argument.
+proc cfg_drives(kit: guest.Kit, read_only: Bool) -> Result[Str] {
+  let data = guest.nonce(length: 8192)?
+  (kit.dir / "disk").write(data)
+  if read_only { (kit.dir / "disk").chmod(0o400) }
+  let fresh = guest.nonce(length: 512)?
+  let shown = guest.play_arm64(kit, [
+    probe.info(), virtio.put(0, 20, 0), virtio.get(0, 16), probe.copy(at(0), fresh), @virtio.start(0), @disk.all([
+      disk.Request(kind: disk.WRITE, sector: 2), disk.Request(kind: disk.READ, sector: 3, address: at(1)),
+    ])?, probe.match_bytes(at(1), data[1536..2048]),
+  ], machine: guest.Machine(disks: [guest.Disk(read_only:, root: true)]))?
+  let expected = if read_only { data } else { bytes.concat([data[..1024], fresh, data[1536..]]) }
+  Ok(f"{shown}\nfile as expected {(kit.dir / "disk").read_bytes()? == expected}")
+}
+
+# Configuration writes before the start: another drive path, memory, processors,
+# a command line and a second processor started at boot.
+proc cfg_updates(kit: guest.Kit) -> Result[Str] {
+  for name in ["disk", "other"] { (kit.dir / name).write(bytes.zero(if name == "disk" { 4096 } else { 8192 })?) }
+  guest.prepare_arm64(kit, [probe.info(), virtio.get(0, 256), virtio.get(1, 8), arm.start_cpu(1)])
+  guest.perform(guest.serve(kit)?, [
+    @guest.configure(guest.Machine(disks: [guest.Disk()], memory: 64))?, session.put("/drives/disk", guest.drive_body(guest.Disk(file: "other"))?),
+    session.change("/machine-config", "{\"mem_size_mib\":96}"), session.change("/machine-config", "{\"vcpu_count\":2}"), session.change("/machine-config", "{}"),
+    session.get("/machine-config"), session.put("/boot-source", guest.boot_body(guest.Machine(arguments: "console=ttyS0 again"))?), session.start(),
+  ])
+}
+
+# Seven drives fit the eight frames of the board; malformed sizes and 200 drives
+# are refused before the start.
+proc cfg_limits(kit: guest.Kit) -> Result[Str] {
+  (kit.dir / "disk").write(bytes.zero(4096)?)
+  let many = guest.play_arm64(kit, [virtio.get(0, 8), virtio.get(6, 8), virtio.get(7, 8)], machine: guest.Machine(disks: [guest.Disk(id: f"d{index}") for index in range(7)]))?
+  let disks = [guest.drive_body(guest.Disk(id: f"d{index}"))? for index in range(200)].join(",")
+  let refused = cfg_files(kit, [
+    {name: "4096 processors", text: cfg_whole(machine_part: cfg_machine(vcpus: 4096))}, {name: "no processor", text: cfg_whole(machine_part: cfg_machine(vcpus: 0))},
+    {name: "no memory", text: cfg_whole(machine_part: cfg_machine(memory: 0))}, {name: "negative memory", text: cfg_whole(machine_part: cfg_machine(memory: -1))},
+    {name: "impossible memory", text: cfg_whole(machine_part: cfg_machine(memory: 17592186044416))}, {name: "200 disks", text: cfg_whole(drives: disks)},
+  ])?
+  Ok(f"{many}\n{refused}")
+}
+
 proc cfg_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   match name {
+    "drive-ro" => cfg_drives(kit, true)
+    "drive-rw" => cfg_drives(kit, false)
+    "update" => cfg_updates(kit)
+    "limits" => cfg_limits(kit)
     "api-sock" => cfg_api_socket(kit)
     "id" => cfg_identity(kit)
     "oversized" => cfg_oversized(kit)
@@ -479,6 +535,38 @@ proc api_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
         session.put("/boot-source", guest.boot_body(guest.Machine(kernel: "other"))?), session.put("/boot-source", guest.boot_body(guest.Machine(kernel: "absent"))?),
         session.put("/boot-source", guest.boot_body(guest.Machine(arguments: "console=ttyS0 second", initrd: "absent"))?),
         session.put("/boot-source", "{\"kernel_image_path\":\"kernel\"}"), session.put("/boot-source", guest.boot_body(guest.Machine(arguments: "console=ttyS0 third"))?), session.start(),
+      ])
+    }
+    "put-drive" => {
+      let data = guest.nonce(length: 4096)?
+      (kit.dir / "disk").write(data)
+      (kit.dir / "other").write(bytes.zero(8192)?)
+      guest.prepare_arm64(kit, [virtio.get(0, 256), virtio.get(1, 8), @virtio.start(0), @disk.perform(0, 1, disk.Request(kind: disk.READ))?, probe.match_bytes(at(0), data[..512])])
+      let other = guest.Disk(file: "other")
+      guest.perform(guest.serve(kit)?, [
+        @guest.configure(guest.Machine())?, session.put("/drives/disk", guest.drive_body(other)?), session.put("/drives/disk", guest.drive_body({...other, file: "absent"})?),
+        session.put("/drives/wrong", guest.drive_body(guest.Disk())?), session.put("/drives/disk", guest.drive_body(guest.Disk())?),
+        session.put("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"disk\",\"is_root_device\":false,\"cache_type\":\"Unsafe\",\"io_engine\":\"Sync\",\"rate_limiter\":null}"),
+        session.start(),
+      ])
+    }
+    # A running machine swaps a drive's backing: the configuration change is
+    # signalled, the capacity follows the new file and reads serve its bytes.
+    "patch-drive" => {
+      let contents = [guest.nonce(length: 4096)?, guest.nonce(length: 8192)?]
+      (kit.dir / "disk").write(contents[0])
+      (kit.dir / "other").write(contents[1])
+      guest.prepare_arm64(kit, [
+        @virtio.start(0), virtio.get(0, 256), @disk.perform(0, 1, disk.Request(kind: disk.READ))?, probe.match_bytes(at(0), contents[0][..512]), virtio.put(0, 100, 3),
+        probe.say("ready"), arm.uart_read(ms: 20000), virtio.get(0, 96), virtio.get(0, 256),
+        @disk.perform(0, 2, disk.Request(kind: disk.READ, sector: 9, address: at(1)))?, probe.match_bytes(at(1), contents[1][4608..5120]),
+      ])
+      guest.perform(guest.serve(kit)?, [
+        @guest.configure(disk.machine())?, session.start(), session.Await("ready"),
+        session.change("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"absent\"}"),
+        session.change("/drives/none", "{\"drive_id\":\"none\",\"path_on_host\":\"other\"}"),
+        session.change("/drives/disk", "{\"drive_id\":\"other\",\"path_on_host\":\"other\"}"),
+        session.change("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"other\"}"), session.Type("x"),
       ])
     }
     else => { fail f"no arm64 case API/{name}" }
