@@ -46,7 +46,7 @@ _start:
 putc:
         cbnz    x14, 2f
 1:      ldrb    w10, [x13, #5]          // 16550 line status: THRE (bit 5)
-        tbnz    w10, #5, 1b
+        tbz     w10, #5, 1b             // wait while the transmitter holds a byte
         strb    w0, [x13]
         ret
 2:      ldr     w10, [x13, #0x18]       // PL011 flag register: TXFF (bit 5)
