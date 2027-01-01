@@ -93,13 +93,14 @@ proc fragmented(kit: guest.Kit) -> Result[Str] {
   ])
 }
 
-pure raw(method: Str, path: Str, body = "", length: Int? = null) -> session.Step {
+## One raw request line, with an optional explicit Content-Length.
+export pure raw(method: Str, path: Str, body = "", length: Int? = null) -> session.Step {
   let size = length ?? bytes.from_text(body).len()
   session.Raw([f"{method} {path} HTTP/1.1{LINE}Host: localhost{LINE}Content-Length: {size}{LINE}{LINE}{body}"])
 }
 
-# Features outside the contract. Each request must be refused and leave no trace.
-pure foreign(name: Str) -> List[session.Step]? {
+## Requests for features outside the contract, by name; null when the name is unknown.
+export pure foreign(name: Str) -> List[session.Step]? {
   match name {
     "uefi" => [session.put("/boot-source", "{\"kernel_image_path\":\"kernel\",\"firmware_path\":\"kernel\"}"), session.put("/firmware", "{\"path\":\"kernel\"}")]
     "vhost-user" => [session.put("/drives/a", "{\"drive_id\":\"a\",\"is_root_device\":false,\"socket\":\"vhost.sock\"}")]

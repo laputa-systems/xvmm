@@ -9,6 +9,12 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The API cases frozen here need no device and no x86 probe operation: the
+##! socket carrier, request grammar, machine description, pause/resume and the
+##! refusals of features outside the contract; their transcripts equal the
+##! Firecracker reference. API cases needing virtio, snapshots, CPUID or the
+##! x86 probe memory report stay blocked.
+##!
 ##! The BOOT-ARM dtb, kernel, gic, timer, serial, smp, initramfs and shutdown
 ##! transcripts are the board's own contract frozen from the Hypervisor.framework
 ##! run on Apple Silicon: each waits for one line of the pinned 6.1.155 kernel
@@ -19,6 +25,7 @@
 ##! witness for them.
 
 use arm
+use cases.api
 use guest
 use probe
 use session
@@ -302,8 +309,94 @@ proc cfg_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   }
 }
 
+# The AArch64 probe waits for one console byte at each key step.
+proc api_listener(count = 1) -> List[probe.Op] {
+  let answers = collect { for index in range(count) { yield @[arm.uart_read(ms: 20000), probe.say(f"key {index}")] } }
+  [probe.say("ready"), @answers]
+}
+
+proc api_ready(kit: guest.Kit, count = 1, machine: guest.Machine = guest.Machine()) -> Result[List[session.Step]] {
+  guest.prepare_arm64(kit, api_listener(count))
+  Ok([@guest.configure(machine)?, session.start(), session.Await("ready")])
+}
+
+proc api_with_guest(kit: guest.Kit, steps: List[session.Step], count = 1) -> Result[Str] {
+  let first = api_ready(kit, count: count)?
+  guest.perform(guest.serve(kit)?, [@first, @steps])
+}
+
+# Requests before the start, then proof that the machine still works.
+proc api_before_start(kit: guest.Kit, steps: List[session.Step]) -> Result[Str] {
+  let rest = api_ready(kit)?
+  guest.perform(guest.serve(kit)?, [@steps, @rest, session.Type("x")])
+}
+
+# The API cases that need no device and no x86 probe operation: the socket
+# carrier itself, the request grammar, the machine description and the refusals
+# of features outside the contract.
+proc api_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
+  if name.starts_with("refuse-") {
+    if let steps = api.foreign(name[7..]) {
+      return api_before_start(kit, steps)
+    }
+  }
+  let line = "\r\n"
+  match name {
+    "get-instance" => api_with_guest(kit, [session.get("/"), session.get("/version"), guest.suspend(), session.get("/"), guest.proceed(), session.get("/"), session.Type("x")])
+    "get-machine" => api_before_start(kit, [
+      session.get("/machine-config"), session.put("/machine-config", "{\"vcpu_count\":2,\"mem_size_mib\":256}"), session.get("/machine-config"),
+      session.change("/machine-config", "{\"track_dirty_pages\":true}"), session.get("/machine-config"),
+      session.put("/machine-config", "{\"vcpu_count\":2,\"mem_size_mib\":128,\"smt\":true,\"track_dirty_pages\":false,\"huge_pages\":\"None\",\"pcie_hotplug_ports\":0,\"cpu_template\":\"None\"}"),
+      session.get("/machine-config"), session.change("/machine-config", "{\"mem_size_mib\":256}"), session.get("/machine-config"),
+    ])
+    "start" => {
+      let rest = api_ready(kit)?
+      guest.perform(guest.serve(kit)?, [session.get("/"), session.start(), @rest, session.get("/"), session.Type("x")])
+    }
+    "pause" => api_with_guest(kit, [guest.suspend(), session.Type("x"), session.Absent("key 0"), session.get("/"), guest.proceed(), session.Await("key 0")])
+    "resume" => api_with_guest(kit, [
+      guest.suspend(), guest.proceed(), session.Type("x"), session.Await("key 0"), guest.suspend(), session.Type("y"), session.Absent("key 1"), guest.proceed(),
+    ], count: 2)
+    "repeated" => api_with_guest(kit, [session.start(), guest.proceed(), guest.suspend(), guest.suspend(), guest.proceed(), guest.proceed(), session.start(), session.Type("x")])
+    "fragmented" => {
+      let whole = session.encode(session.Request(method: "PUT", path: "/machine-config", body: guest.machine_body(guest.Machine(vcpus: 2))))
+      let split = whole.find("\r\n\r\n") ?? 0
+      let two = session.encode(session.Request(method: "GET", path: "/machine-config", body: null))
+      api_before_start(kit, [
+        session.Raw([whole[..3], whole[3..30], whole[30..split + 1], whole[split + 1..split + 4], whole[split + 4..split + 9], whole[split + 9..]]),
+        session.Raw([two[..-1], two[-1..]]), session.Raw([whole[..split + 4], whole[split + 4..]]),
+      ])
+    }
+    "method" => api_before_start(kit, [
+      api.raw("DELETE", "/machine-config"), api.raw("POST", "/machine-config", body: "{}"), api.raw("HEAD", "/"), api.raw("OPTIONS", "/"),
+      api.raw("get", "/"), session.put("/", "{}"), session.get("/actions"), session.get("/boot-source"), api.raw("PATCH", "/boot-source", body: "{}"),
+    ])
+    "route" => api_before_start(kit, [
+      session.get("/nothing"), session.get(""), session.put("/drives", "{}"), session.put("/drives/", "{}"),
+      session.put("/drives/a/b", guest.drive_body(guest.Disk(id: "a"))?), session.get("/machine-config?x=1"),
+    ])
+    "body" => api_before_start(kit, [
+      session.put("/machine-config", ""), session.put("/machine-config", "{"), session.put("/machine-config", "[]"), session.put("/machine-config", "null"),
+      session.put("/machine-config", "{\"vcpu_count\":\"1\",\"mem_size_mib\":128}"), session.put("/machine-config", "{\"vcpu_count\":1.5,\"mem_size_mib\":128}"),
+      session.put("/machine-config", "{\"vcpu_count\":1,\"mem_size_mib\":128}}"), session.put("/machine-config", "{\"vcpu_count\":-1,\"mem_size_mib\":128}"),
+      api.raw("PUT", "/machine-config", body: "{\"vcpu_count\":1,\"mem_size_mib\":128}", length: -1), api.raw("GET", "/machine-config", body: "{}"),
+      session.Raw([f"PUT /machine-config HTTP/1.1{line}Host: localhost{line}{line}"]), session.Raw([f"GET / HTTP/9.9{line}{line}"]),
+    ])
+    "disconnect" => api_before_start(kit, [
+      session.Drop([]), session.Drop([f"PUT /machine-config HTTP/1.1{line}Content-Le"]), session.Drop([f"PUT /machine-config HTTP/1.1{line}Content-Length: 50{line}{line}{{\"vcpu"]),
+      session.Drop([session.encode(session.Request(method: "GET", path: "/", body: null))]), session.get("/"),
+    ])
+    "unsupported" => api_before_start(kit, [
+      session.get("/vm/config"), session.put("/metrics", "{\"metrics_path\":\"metrics\"}"), session.put("/serial", "{\"serial_out_path\":\"serial\"}"),
+      session.put("/actions", "{\"action_type\":\"SendCtrlAltDel\"}"), session.put("/actions", "{\"action_type\":\"FlushMetrics\"}"), session.put("/actions", "{\"action_type\":\"Halt\"}"),
+    ])
+    else => { fail f"no arm64 case API/{name}" }
+  }
+}
+
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "API" { return api_play(kit, name) }
   if family == "CFG" { return cfg_play(kit, name) }
   if family == "BOOT-ARM" {
     match name {
