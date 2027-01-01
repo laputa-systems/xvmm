@@ -114,21 +114,13 @@ proc close_inherited() -> Result[Unit, Error] {
 
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
-# Apple Silicon runs the arm64 monitor on Hypervisor.framework instead of KVM.
-let host = system.uname()?
-if host.sysname == "Darwin" {
-  let status = match arm64.serve(args) {
-    Ok(code) => code
-    Err(problem) => {
-      eprint f"xvmm: {problem.message}"
-      if problem is errors.VmmError.Invalid or problem is errors.VmmError.Unsupported { BAD_CONFIGURATION } else { FAILED }
-    }
+# Apple Silicon has no /proc and no inherited-descriptor list to close.
+let darwin = system.uname()?.sysname == "Darwin"
+if ! darwin {
+  if let Err(problem) = close_inherited() {
+    eprint f"xvmm: {problem.message}"
+    exit FAILED
   }
-  exit status
-}
-if let Err(problem) = close_inherited() {
-  eprint f"xvmm: {problem.message}"
-  exit FAILED
 }
 let options = match arguments.parse(args) {
   Ok(options) => options
@@ -144,6 +136,17 @@ if let message = options.message {
 if ! rx"^[A-Za-z0-9-]{1,64}$".matches(options.id) {
   eprint "xvmm: an ID has 1 to 64 letters, digits and hyphens"
   exit BAD_ID
+}
+# Apple Silicon runs the arm64 monitor on Hypervisor.framework instead of KVM.
+if darwin {
+  let status = match arm64.serve(options) {
+    Ok(code) => code
+    Err(problem) => {
+      eprint f"xvmm: {problem.message}"
+      if problem is errors.VmmError.Invalid or problem is errors.VmmError.Unsupported { BAD_CONFIGURATION } else { FAILED }
+    }
+  }
+  exit status
 }
 let opened = match acquire(options) {
   Ok(opened) => opened

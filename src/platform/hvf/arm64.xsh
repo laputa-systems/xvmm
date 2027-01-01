@@ -398,12 +398,7 @@ proc configuration(options: arguments.Options) -> Result[Str, Error] {
 }
 
 ## Runs the arm64 monitor for the parsed arguments and returns the exit status.
-export proc serve(words: List[Str]) -> Result[Int, Error] {
-  let options = arguments.parse(words)?
-  if let message = options.message {
-    print (message)
-    return Ok(0)
-  }
+export proc serve(options: arguments.Options) -> Result[Int, Error] {
   if options.socket != null {
     return Err(errors.VmmError.Unsupported("the API socket on Apple Silicon"))
   }
