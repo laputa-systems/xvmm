@@ -49,12 +49,14 @@ export pure inspect(head: Bytes) -> Result[Header, Error] {
   Ok(Header(text_offset:, image_size:, flags:, page_size:, anywhere: flags.bit_and(ANYWHERE) != 0))
 }
 
-## Where an image of this size goes: text_offset bytes from the 2 MiB aligned
-## kernel load address.
+## Where an image of this size goes: text_offset bytes from the kernel load
+## address at the start of RAM past system memory, ending before the device
+## tree's 2 MiB at the top of RAM.
 export pure placement(header: Header, file_size: Int, ram_size: Int) -> Result[Image, Error] {
   let load = layout.KERNEL_LOAD + header.text_offset
   let span = if header.image_size > file_size { header.image_size } else { file_size }
-  return Err(invalid("image does not fit the kernel window")) if (load - layout.RAM_BASE) + span > layout.KERNEL_LIMIT or (load - layout.RAM_BASE) + span > ram_size
+  let reach = (load - layout.RAM_BASE) + span
+  return Err(invalid("image does not fit the kernel window")) if reach > layout.KERNEL_END or reach > ram_size - layout.FDT_SIZE
   Ok(Image(entry: load, end: load + span))
 }
 

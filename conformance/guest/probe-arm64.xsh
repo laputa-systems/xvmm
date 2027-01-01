@@ -1,7 +1,7 @@
-##! Assembles the AArch64 probe guest: build.xsh OUT [CLANG]. OUT receives the
-##! flat image loaded at 0x40200000: the .text section of probe-arm64.S, whose script
-##! block sits at 0x8000. CLANG defaults to clang and must accept
-##! --target=aarch64-none-elf.
+##! Assembles the AArch64 probe guest: probe-arm64.xsh OUT [CLANG]. OUT receives
+##! the flat arm64 Image from the .text section of probe-arm64.S, whose script
+##! block sits at image offset 0x8000 and whose image_size field is set to the
+##! real size. CLANG defaults to clang and must accept --target=aarch64-none-elf.
 
 const SCRIPT_AT = 32768
 const MAGIC = "XVMM-PROBE-ARM64"
@@ -38,8 +38,9 @@ proc build(out: Path, clang: Str, home: Path) -> Result[Unit, Error] {
     }
     fail "probe-arm64.S has no .text section" unless found
     fail f"unexpected image size {text_size}, expected {SIZE}" unless text_size == SIZE
-    let image = data[text..text + text_size]
+    var image = data[text..text + text_size]
     fail "script block is missing its magic" unless image[SCRIPT_AT..SCRIPT_AT + 16] == bytes.from_text(MAGIC)
+    image = bytes.with_le(image, text_size, 8, offset: 16) ?? image
     out.write(image)
   }
 }

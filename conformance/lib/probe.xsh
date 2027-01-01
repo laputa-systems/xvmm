@@ -157,8 +157,9 @@ export pure load_base(index: Int, address: Int, mask = 9223372036854775792) -> O
 ## An address relative to a base register, for any operation that takes one.
 export pure from_base(index: Int, offset: Int) -> Int { 4611686018427387904 + index * 72057594037927936 + offset }
 
-## Builds the image that runs the operations.
-export pure image(template: Bytes, script_at: Int, operations: List[Op]) -> Result[Bytes, Error] {
+## Builds the image that runs the operations. uart is the script's reserved
+## word: the AArch64 probe reads its serial port base from it.
+export pure image(template: Bytes, script_at: Int, operations: List[Op], uart: Int = 0) -> Result[Bytes, Error] {
   fail "too many operations" unless operations.len() <= MAX_OPERATIONS
   var records: List[Bytes] = []
   var blob: List[Bytes] = []
@@ -176,7 +177,7 @@ export pure image(template: Bytes, script_at: Int, operations: List[Op]) -> Resu
     index += 1
   }
   fail "too much script data" unless used <= BLOB_SIZE
-  let head = bytes.concat([bytes.zero(16)?, bytes.pack_le(operations.len(), 8)?, bytes.zero(8)?, @records])
+  let head = bytes.concat([bytes.zero(16)?, bytes.pack_le(operations.len(), 8)?, bytes.pack_le(uart, 8)?, @records])
   Ok(bytes.concat([
     template[0..script_at], head, template[script_at + head.len()..script_at + BLOB_AT], bytes.concat(blob),
     template[script_at + BLOB_AT + used..],

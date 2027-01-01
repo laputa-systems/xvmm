@@ -78,11 +78,13 @@ assert image.inspect(header(16, 0, 0, 1682788929)?) is Err(errors.VmmError.Inval
 assert image.inspect(header(10, 0, 0, 0)?) is Err(errors.VmmError.Invalid {..})
 assert image.inspect(bytes.zero(40)?) is Err(errors.VmmError.Invalid {..})
 let placed = image.placement(parsed, 4096, 134217728)?
-assert placed.entry == 1073741824 + 2097152 and placed.end == placed.entry + 4096
+assert placed.entry == layout.KERNEL_LOAD and placed.entry == 2149580800 and placed.end == placed.entry + 4096
 let shifted = image.placement(image.inspect(header(10, 4096, 0, 1682788929)?)?, 4096, 134217728)?
 assert shifted.entry == placed.entry + 4096
 assert image.placement(image.inspect(header(10, 0, 134217729, 1682788929)?)?, 4096, 134217728) is Err(errors.VmmError.Invalid {..})
 assert image.inspect(header(10, 2097152, 4096, 1682788929)?) is Err(errors.VmmError.Invalid {..})
+# An image that would run into the device tree's 2 MiB at the top of RAM is refused.
+assert image.placement(image.inspect(header(10, 0, 134217728, 1682788929)?)?, 4096, 134217728) is Err(errors.VmmError.Invalid {..})
 
 tempdir dir {
   let ram = layout.memory(dir, 134217728)?
@@ -106,14 +108,15 @@ tempdir dir {
   defer tiny_handle.close()
   assert image.load(tiny_handle, ram) is Err(errors.VmmError.Invalid {..})
 }
-let board_tree = board.encode(2, 134217728, "console=ttyAMA0", 1074790400)?
+let board_tree = board.encode(2, 134217728, "console=ttyAMA0", 134000000, 1048576)?
 assert bytes.unpack_be(board_tree, 4, offset: 0)? == 3490578157
-# The reservation map protects the tree itself: 2 MiB from its load address.
-assert bytes.unpack_be(board_tree, 8, offset: 40)? == 1074790400 and bytes.unpack_be(board_tree, 8, offset: 48)? == 2097152
 let without = board.encode(1, 16777216, "")?
 assert without.len() < board_tree.len()
 assert board.encode(0, 134217728, "") is Err(errors.VmmError.Invalid {..})
 assert board.encode(65, 134217728, "") is Err(errors.VmmError.Invalid {..})
-assert board.encode(1, 8388608, "") is Err(errors.VmmError.Invalid {..})
+assert board.encode(1, 4194304, "") is Err(errors.VmmError.Invalid {..})
 assert board.encode(1, 2147483648, "") is Err(errors.VmmError.Invalid {..})
+# The board's layout mirrors Firecracker's arm64 board.
+assert layout.GIC_DIST == 1073676288 and layout.redist_address(1) == 1073545216 and layout.its_address(1) == 1073414144
+assert layout.fdt_address(134217728) == 2147483648 + 134217728 - 2097152
 print "arm64 boot controls passed"

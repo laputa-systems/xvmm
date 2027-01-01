@@ -1,5 +1,6 @@
 ##! Machines for the probe guest and the transcript of a run.
 
+use arm
 use probe
 use session
 
@@ -46,10 +47,10 @@ export proc prepare(kit: Kit, operations: List[probe.Op], protocol = Pvh, name =
 export const ARM64_SCRIPT = 32768
 
 ## Writes the AArch64 probe image that runs the operations: a flat arm64 Image
-## loaded at 0x40200000.
+## loaded at the board's kernel load address, serial on the board's ns16550a.
 export proc prepare_arm64(kit: Kit, operations: List[probe.Op], name = "kernel") -> Result[Unit, Error] {
   let template = (kit.files / "probe-arm64").read_bytes()?
-  (kit.dir / name).write(probe.image(template, ARM64_SCRIPT, operations)?)
+  (kit.dir / name).write(probe.image(template, ARM64_SCRIPT, operations, uart: arm.UART)?)
 }
 
 ## Runs operations on an AArch64 machine and returns the report.

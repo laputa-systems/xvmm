@@ -1026,7 +1026,7 @@
  ],
  "M-ARM:ABI/exit": [
   "probe",
-  "0=10001",
+  "0=2",
   "still running",
   "end",
   "exit 0"

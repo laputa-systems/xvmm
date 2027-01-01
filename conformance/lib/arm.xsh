@@ -5,14 +5,18 @@
 
 use probe
 
-## Where the probe's RAM begins.
-export const BASE = 1073741824
-## Where the monitor loads the probe image in its RAM.
-export const LOAD = 1073741824 + 2097152
+## Where the probe's RAM begins: 0x80000000.
+export const BASE = 2147483648
+## Where the monitor loads the probe image in its RAM: 0x80200000.
+export const LOAD = 2149580800
 ## Scratch memory in the probe's RAM: 16 MiB in, clear of the image at 2 MiB.
 export const SCRATCH = BASE + 16777216
-## The PL011 serial port.
-export const UART = 150994944
+## The board's ns16550a serial port: 0x40002000.
+export const UART = 1073750016
+## The PL011 serial port's base on a QEMU virt witness machine, 0x09000000.
+export const PL011 = 150994944
+## The script word's PL011 flag above the serial base.
+export const PL011_FLAG = 4294967296
 ## The PSCI function identifier that reports the PSCI version.
 export const PSCI_VERSION = 2214592512
 ## The PSCI function identifier that turns the machine off.
@@ -55,3 +59,7 @@ export pure uart_read(ms = 2000) -> probe.Op { probe.Op(code: 67, a: ms) }
 
 ## Stores the virtual counter at address.
 export pure counter(address: Int) -> probe.Op { probe.Op(code: 68, a: address) }
+
+## The serial port word the probe reads from the script header: the base and,
+## with pl011 set, the flag that selects the PL011 register layout.
+export pure serial(base: Int, pl011: Bool = false) -> Int { base + (if pl011 { PL011_FLAG } else { 0 }) }

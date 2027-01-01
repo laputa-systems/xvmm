@@ -1,11 +1,14 @@
 // The AArch64 probe guest: runs a list of operations and reports each result on
-// the PL011 serial port, like guest/probe.c on x86. The image is a flat arm64
-// Linux Image: a 64-byte header (ARM\x64 magic at 0x38) then code, loaded at
-// 0x40200000 + text_offset with the script block at 0x8000 (struct script, same
-// layout as probe.c). The evaluator patches the operations into .script.
+// a serial port, like guest/probe.c on x86. The image is a flat arm64 Linux
+// Image: a 64-byte header (ARM\x64 magic at 0x38) then code, loaded at the
+// board's kernel load address with the script block at image offset 0x8000
+// (struct script, same layout as probe.c). The evaluator patches the operations
+// into .script and the serial port into the script's reserved word at offset 24:
+// low 32 bits its base address, bit 32 set for a PL011 and clear for an
+// ns16550a (the board's serial, as Firecracker's arm64 board has it).
 //
-// Serial: PL011 at 0x09000000. Shutdown: PSCI SYSTEM_OFF through HVC.
-// AArch64-specific operations start at code 64; see lib/arm.xsh.
+// Shutdown: PSCI SYSTEM_OFF through HVC. AArch64-specific operations start at
+// code 64; see lib/arm.xsh.
 
         .text
         .balign 4096
@@ -14,7 +17,7 @@ _image:
         b       1f                      // code0: branch over the header
         .word   0                       // code1
         .quad   0                       // text_offset
-        .quad   229408                  // image_size
+        .quad   0                       // image_size: build fills the real size
         .quad   10                      // flags: little-endian (0), 4 KiB pages (1), placement anywhere (1)
         .quad   0, 0, 0                 // res2, res3, res4
         .word   0x644d5241              // magic "ARMd"
@@ -23,6 +26,9 @@ _image:
 _start:
         adr     x19, script             // x19 = script block
         mov     sp, x19                 // stack grows down from the script
+        ldr     x13, [x19, #24]         // serial: base in the low 32 bits, bit 32 PL011
+        lsr     x14, x13, #32
+        mov     w13, w13
         ldr     x18, [x19, #16]         // count
         add     x20, x19, #32           // op pointer
         add     x21, x20, x18, lsl #5   // end of the operations
@@ -35,12 +41,17 @@ _start:
 
 // ---------------------------------------------------------------- output
 
-// putc: w0 = byte
+// putc: w0 = byte, to the serial port in x13; x14 selects PL011 (nonzero) or
+// ns16550a (zero).
 putc:
-        movz    x9, #0x0900, lsl #16
-1:      ldr     w10, [x9, #0x18]
+        cbnz    x14, 2f
+1:      ldrb    w10, [x13, #5]          // 16550 line status: THRE (bit 5)
         tbnz    w10, #5, 1b
-        str     w0, [x9]
+        strb    w0, [x13]
+        ret
+2:      ldr     w10, [x13, #0x18]       // PL011 flag register: TXFF (bit 5)
+        tbnz    w10, #5, 2b
+        str     w0, [x13]
         ret
 
 // puts: x0 = NUL-terminated string
@@ -650,17 +661,17 @@ op_syswrite:
         b       loop
 3:      b       loop
 
-// UART read: wait a ms for one byte from the PL011
+// UART read: wait a ms for one byte from the serial port in x13
 op_uart_read:
-        movz    x27, #0x0900, lsl #16
         mrs     x28, cntfrq_el0
         mul     x28, x28, x24
         movz    x4, #1000
         udiv    x28, x28, x4
         mrs     x4, cntvct_el0
         add     x28, x28, x4
-1:      ldr     w4, [x27, #0x18]
-        tbnz    w4, #4, 2f            // RXFE clear: a byte is ready
+        cbnz    x14, 12f
+1:      ldrb    w4, [x13, #5]           // 16550 line status: DR (bit 0)
+        tbnz    w4, #0, 2f
         mrs     x4, cntvct_el0
         cmp     x4, x28
         b.lo    1b
@@ -668,7 +679,20 @@ op_uart_read:
         adr     x1, m_timeout
         bl      report
         b       loop
-2:      ldr     w1, [x27]
+2:      ldrb    w1, [x13]
+        mov     x0, x22
+        bl      value
+        b       loop
+12:     ldr     w4, [x13, #0x18]
+        tbnz    w4, #4, 13f             // PL011: RXFE clear
+        mrs     x4, cntvct_el0
+        cmp     x4, x28
+        b.lo    12b
+        mov     x0, x22
+        adr     x1, m_timeout
+        bl      report
+        b       loop
+13:     ldr     w1, [x13]
         mov     x0, x22
         bl      value
         b       loop
