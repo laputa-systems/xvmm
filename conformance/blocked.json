@@ -15,7 +15,6 @@
   "M-ARM:API/refuse-nested": "the M-ARM API case uses the x86 probe CPUID operations",
   "M-ARM:API/refuse-pci": "no refuse-pci case script yet",
   "M-ARM:RAM/": "no M-ARM case script yet",
-  "M-ARM:VQ/": "no M-ARM case script yet",
   "M-ARM:VSOCK/": "no M-ARM case script yet",
   "M-ARM:SNAP/": "no M-ARM case script yet",
   "M-ARM:SEC/": "no M-ARM case script yet",

@@ -9,6 +9,12 @@
 ##! trap the read. expected.json carries the darwin-arm64 value 4; the contract
 ##! value 0 stays the KVM witness.
 ##!
+##! The VQ family runs on the arm64 probe with lib/virtio_arm, lib/disk_arm and
+##! cases/arm64_vq: the split-queue scenarios of VQ with the arm64 memory map and
+##! the board's GIC line 34 for device 0 (no IOAPIC route, so the operation
+##! indices differ from x86). The malformed case runs the block unit's
+##! short-headers mode: the seccomp guard around it exists only on Linux.
+##!
 ##! The BLK family runs the block device through the arm64 guest addresses
 ##! (lib/virtio_arm, lib/disk_arm, cases/arm64_blk): the virtio-mmio frames sit
 ##! at the x86 window addresses, the queues above the probe scratch memory, and
@@ -58,6 +64,7 @@
 use arm
 use cases.api
 use cases.arm64_blk
+use cases.arm64_vq
 use guest
 use probe
 use session
@@ -620,6 +627,7 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
 
 ## Plays a case.
 export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
+  if family == "VQ" { return arm64_vq.play(name, kit) }
   if family == "BLK" { return arm64_blk.play(name, kit) }
   if family == "NET" { return net_play(kit, name) }
   if family == "PROVENANCE" { return provenance_play(kit, name) }
