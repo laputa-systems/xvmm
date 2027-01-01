@@ -117,6 +117,6 @@ assert board.encode(65, 134217728, "") is Err(errors.VmmError.Invalid {..})
 assert board.encode(1, 4194304, "") is Err(errors.VmmError.Invalid {..})
 assert board.encode(1, 2147483648, "") is Err(errors.VmmError.Invalid {..})
 # The board's layout mirrors Firecracker's arm64 board.
-assert layout.GIC_DIST == 1073676288 and layout.redist_address(1) == 1073545216 and layout.its_address(1) == 1073414144
+assert layout.GIC_DIST == 1073676288 and layout.redist_address() == 1040121856 and layout.redist_address() + layout.GIC_REDIST_REGION == layout.GIC_DIST
 assert layout.fdt_address(134217728) == 2147483648 + 134217728 - 2097152
 print "arm64 boot controls passed"

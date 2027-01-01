@@ -9,6 +9,7 @@ use contracts.machine
 use lifecycle.board
 use lifecycle.events
 use lifecycle.log
+use platform.hvf.arm64
 use security.confine
 use snapshot.store.slots
 
@@ -113,6 +114,18 @@ proc close_inherited() -> Result[Unit, Error] {
 
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
+# Apple Silicon runs the arm64 monitor on Hypervisor.framework instead of KVM.
+let host = system.uname()?
+if host.sysname == "Darwin" {
+  let status = match arm64.serve(args) {
+    Ok(code) => code
+    Err(problem) => {
+      eprint f"xvmm: {problem.message}"
+      if problem is errors.VmmError.Invalid or problem is errors.VmmError.Unsupported { BAD_CONFIGURATION } else { FAILED }
+    }
+  }
+  exit status
+}
 if let Err(problem) = close_inherited() {
   eprint f"xvmm: {problem.message}"
   exit FAILED

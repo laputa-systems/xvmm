@@ -52,15 +52,13 @@ proc cpu_nodes(count: Int) -> Result[List[dtb.Item], Error] {
 
 pure interrupt_cells(kind: Int, number: Int, flags: Int) -> List[Int] { [kind, number, flags, kind, number, flags, kind, number, flags, kind, number, flags] }
 
-proc gic_node(vcpus: Int) -> Result[List[dtb.Item], Error] {
-  let redists = layout.redist_address(vcpus)
-  let size = vcpus * layout.GIC_REDIST_SIZE
+proc gic_node() -> Result[List[dtb.Item], Error] {
   Ok([
     dtb.Open("intc"),
     dtb.Field({name: "compatible", value: dtb.text("arm,gic-v3")?}),
     dtb.Field({name: "interrupt-controller", value: b""}),
     dtb.Field({name: "#interrupt-cells", value: dtb.cells([3])?}),
-    dtb.Field({name: "reg", value: dtb.cells([0, layout.GIC_DIST, 0, layout.GIC_DIST_SIZE, 0, redists, 0, size])?}),
+    dtb.Field({name: "reg", value: dtb.cells([0, layout.GIC_DIST, 0, layout.GIC_DIST_SIZE, 0, layout.redist_address(), 0, layout.GIC_REDIST_REGION])?}),
     dtb.Field({name: "phandle", value: dtb.cells([GIC_PHANDLE])?}),
     dtb.Field({name: "#address-cells", value: dtb.cells([2])?}),
     dtb.Field({name: "#size-cells", value: dtb.cells([2])?}),
@@ -149,7 +147,7 @@ export proc encode(cpus: Int, memory: Int, command: Str, initrd_start: Int = 0, 
     items += [dtb.Field({name: "linux,initrd-end", value: dtb.cells([end_high, end_low])?})]
   }
   items += [dtb.Close]
-  for part in [gic_node(cpus)?, timer_node()?, clock_node()?, psci_node()?,
+  for part in [gic_node()?, timer_node()?, clock_node()?, psci_node()?,
                device_node(f"uart@{hex(layout.UART)}", ["ns16550a"], layout.UART, layout.SERIAL_GSI, true)?,
                device_node(f"rtc@{hex(layout.RTC)}", ["arm,pl031", "arm,primecell"], layout.RTC, null, true)?] {
     for item in part { items += [item] }

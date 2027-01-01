@@ -31,10 +31,13 @@ export const DEVICE_SIZE = 4096
 export const GIC_DIST = 1073676288
 ## The distributor's size: 64 KiB.
 export const GIC_DIST_SIZE = 65536
-## One processor's GICv3 redistributor frame: 128 KiB, below the distributor.
+## One processor's GICv3 redistributor frame: 128 KiB.
 export const GIC_REDIST_SIZE = 131072
-## The GICv3 ITS, 128 KiB, below the redistributor region.
-export const GIC_ITS_SIZE = 131072
+## The redistributor region of the framework's GIC, 32 MiB, ending at the
+## distributor: 0x3dff0000.
+export const GIC_REDIST_REGION = 33554432
+## Where the redistributor region begins.
+export const GIC_REDIST = 1040121856
 
 ## The first SPI number.
 export const SPI_BASE = 32
@@ -58,11 +61,8 @@ export pure ranges(size: Int) -> List[guest.Range] {
 ## Where a device tree of this RAM size goes: the last 2 MiB of RAM.
 export pure fdt_address(size: Int) -> Int { RAM_BASE + size - FDT_SIZE }
 
-## Where the redistributor frames of vcpus processors begin, below the distributor.
-export pure redist_address(vcpus: Int) -> Int { GIC_DIST - vcpus * GIC_REDIST_SIZE }
-
-## Where the ITS sits, below the redistributor frames.
-export pure its_address(vcpus: Int) -> Int { redist_address(vcpus) - GIC_ITS_SIZE }
+## Where the redistributor region begins, below the distributor.
+export pure redist_address() -> Int { GIC_REDIST }
 
 ## Allocates zeroed RAM below dir at the arm64 memory map.
 export proc memory(dir: Path, size: Int) -> Result[guest.Memory, Error] {
