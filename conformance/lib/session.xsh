@@ -302,15 +302,22 @@ proc describe(reply: Answer?) -> Result[Str] {
   Ok(f"{answer.status} {canonical(json.decode(body)?)?}")
 }
 
-## Sends bytes to the API in pieces and describes the answer.
+## Sends bytes to the API in pieces and describes the answer. A monitor that
+## refuses an oversized body answers and closes while the client still writes;
+## the refused write then still has the answer buffered to read.
 export proc exchange(session: Session, pieces: List[Str]) -> Result[Str, Error] {
   let fd = connect(session)?
   defer unix.close_fd(fd)?
+  var refused = false
   for index in range(pieces.len()) {
     if index > 0 { time.sleep(20ms) }
-    if let Err(_) = unix.write_all_fd(fd, bytes.from_text(pieces[index])) { return Ok("closed") }
+    if let Err(_) = unix.write_all_fd(fd, bytes.from_text(pieces[index])) {
+      refused = true
+      break
+    }
   }
-  describe(receive(fd, time.monotonic()? + 10000000000)?)
+  let deadline = time.monotonic()? + (if refused { 500000000 } else { 10000000000 })
+  describe(receive(fd, deadline)?)
 }
 
 ## The bytes of a request.
