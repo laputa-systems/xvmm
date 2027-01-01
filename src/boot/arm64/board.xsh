@@ -118,10 +118,25 @@ pure device_node(name: Str, compatible: List[Str], address: Int, gsi: Int?, cloc
   items
 }
 
+# One virtio-mmio transport window.
+proc virtio_node(index: Int) -> Result[List[dtb.Item], Error] {
+  let address = layout.virtio_address(index)
+  Ok([
+    dtb.Open(f"virtio_mmio@{hex(address)}"),
+    dtb.Field({name: "compatible", value: dtb.text("virtio,mmio")?}),
+    dtb.Field({name: "reg", value: dtb.cells([0, address, 0, layout.VIRTIO_SIZE])?}),
+    dtb.Field({name: "interrupts", value: dtb.cells([SPI_TYPE, layout.VIRTIO_GSI + index, LEVEL_HIGH])?}),
+    dtb.Field({name: "dma-coherent", value: b""}),
+    dtb.Close,
+  ])
+}
+
 ## The board's device tree: cpus processors, memory bytes of RAM, the kernel
-## command line and, with an initrd_size above zero, the initrd window in chosen.
-export proc encode(cpus: Int, memory: Int, command: Str, initrd_start: Int = 0, initrd_size: Int = 0) -> Result[Bytes, Error] {
+## command line, the initrd window in chosen when initrd_size is above zero and
+## devices virtio-mmio transports.
+export proc encode(cpus: Int, memory: Int, command: Str, initrd_start: Int = 0, initrd_size: Int = 0, devices: Int = 0) -> Result[Bytes, Error] {
   return Err(invalid(f"memory {memory}")) if memory <= layout.SYSTEM_MEM + layout.FDT_SIZE or memory > layout.RAM_LIMIT
+  return Err(invalid(f"virtio devices {devices}")) if devices < 0 or devices > layout.VIRTIO_DEVICES
   var items: List[dtb.Item] = [
     dtb.Open(""),
     dtb.Field({name: "compatible", value: dtb.text("linux,dummy-virt")?}),
@@ -151,6 +166,9 @@ export proc encode(cpus: Int, memory: Int, command: Str, initrd_start: Int = 0, 
                device_node(f"uart@{hex(layout.UART)}", ["ns16550a"], layout.UART, layout.SERIAL_GSI, true)?,
                device_node(f"rtc@{hex(layout.RTC)}", ["arm,pl031", "arm,primecell"], layout.RTC, null, true)?] {
     for item in part { items += [item] }
+  }
+  for index in range(devices) {
+    for item in virtio_node(index)? { items += [item] }
   }
   items += [dtb.Close]
   dtb.encode(items, 0, [])

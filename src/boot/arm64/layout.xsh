@@ -39,12 +39,21 @@ export const GIC_REDIST_REGION = 33554432
 ## Where the redistributor region begins.
 export const GIC_REDIST = 1040121856
 
+## The virtio-mmio device window: the first 4 KiB frame at 0xc0001000, the same
+## address the x86 layout uses, so the conformance guests reach both the same.
+export const VIRTIO = 3221229568
+## The size of one virtio-mmio frame.
+export const VIRTIO_SIZE = 4096
+## The most virtio devices the board places.
+export const VIRTIO_DEVICES = 8
 ## The first SPI number.
 export const SPI_BASE = 32
 ## How many SPI lines the board reports.
 export const SPI_COUNT = 96
 ## The interrupt line of the serial port, as a GSI from zero.
 export const SERIAL_GSI = 1
+## The first GIC SPI line of the virtio devices, after the serial port and the RTC.
+export const VIRTIO_GSI = 2
 ## The interrupt line of the RTC.
 export const RTC_GSI = 0
 
@@ -63,6 +72,12 @@ export pure fdt_address(size: Int) -> Int { RAM_BASE + size - FDT_SIZE }
 
 ## Where the redistributor region begins, below the distributor.
 export pure redist_address() -> Int { GIC_REDIST }
+
+## Where the frame of a virtio device is.
+export pure virtio_address(device: Int) -> Int { VIRTIO + device * VIRTIO_SIZE }
+
+## The GIC interrupt id of a virtio device.
+export pure virtio_intid(device: Int) -> Int { SPI_BASE + VIRTIO_GSI + device }
 
 ## Allocates zeroed RAM below dir at the arm64 memory map.
 export proc memory(dir: Path, size: Int) -> Result[guest.Memory, Error] {

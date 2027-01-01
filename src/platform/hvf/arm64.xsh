@@ -1,7 +1,7 @@
 ##! The AArch64 monitor on Apple Silicon Hypervisor.framework: one machine that
 ##! boots an arm64 Linux Image or the probe image from the board's device tree,
-##! with an ns16550a serial port and a PL031 RTC in the MMIO window, a GICv3 and
-##! the architected timer, and PSCI over HVC. Started with --no-api --config-file.
+##! with an ns16550a serial port, a PL031 RTC and virtio-mmio block devices in
+##! the MMIO window, a GICv3 and the architected timer, and PSCI over HVC.
 
 use api.arguments
 use api.config
@@ -13,10 +13,13 @@ use boot.arm64.image
 use boot.arm64.layout
 use contracts.errors
 use contracts.machine
+use devices.block.block
 use devices.serial.uart
 use host.hvf
 use lifecycle.log
 use memory.guest
+use virtio.mmio.transport
+use virtio.queue.ring
 
 const FAILED = 1
 
@@ -54,8 +57,16 @@ const EC_DATA_ABORT = 36
 # and whether it has a run in flight whose exit is not yet taken.
 type Cpu = {vcpu: hvf.Vcpu, index: Int, on: Bool, running: Bool}
 
-# The machine: the framework VM, guest RAM, the serial port state and the CPUs.
-type Board = {vm: hvf.Vm, memory: guest.Memory, uart: uart.Uart, cpus: List[Cpu]}
+# One virtio device of the board: its name in the machine description and its
+# block model.
+type Slot = {id: Str, model: block.Block}
+
+# One queue whose retry the board scheduled itself.
+type Pending = {device: Int, queue: Int}
+
+# The machine: the framework VM, guest RAM, the serial port state, the CPUs and
+# the virtio devices with their transports.
+type Board = {vm: hvf.Vm, memory: guest.Memory, uart: uart.Uart, cpus: List[Cpu], slots: List[Slot], bus: List[transport.Transport], pending: List[Pending] = []}
 
 # What one handled event leaves: the board and the monitor's exit status, if the
 # machine ended.
@@ -78,6 +89,14 @@ type Turned = {monitor: Monitor, status: Int? = null}
 
 pure with_cpu(cpus: List[Cpu], index: Int, cpu: Cpu) -> List[Cpu] {
   [if at == index { cpu } else { cpus[at] } for at in range(cpus.len())]
+}
+
+pure with_slot(slots: List[Slot], index: Int, model: block.Block) -> List[Slot] {
+  [if at == index { {...slots[at], model} } else { slots[at] } for at in range(slots.len())]
+}
+
+pure with_bus(bus: List[transport.Transport], index: Int, changed: transport.Transport) -> List[transport.Transport] {
+  [if at == index { changed } else { bus[at] } for at in range(bus.len())]
 }
 
 pure masked(value: Int, size: Int) -> Int {
@@ -174,9 +193,89 @@ proc serial(board: Board, address: Int, size: Int, write: Bool, value: Int) -> R
 
 # A guest access to the MMIO window: the ns16550a serial port, the PL031 RTC
 # (reads zero) and nothing else.
+# A full batch can end before the device observes an empty queue and rearms
+# EVENT_IDX. Keep one retry per queue, in arrival order across devices.
+pure schedule(pending: List[Pending], device: Int, before: List[ring.Queue], after: List[ring.Queue]) -> Result[List[Pending], Error] {
+  if before.len() != after.len() { return Err(errors.VmmError.State("device changed its queue count")) }
+  var next = [item for item in pending if item.device != device or after[item.queue].ready]
+  for number in range(after.len()) {
+    let queue = after[number]
+    let consumed = (queue.next_available - before[number].next_available + 65536) % 65536
+    let item = Pending(device:, queue: number)
+    if consumed > before[number].size { return Err(errors.VmmError.State("device exceeded its queue service limit")) }
+    if queue.ready and consumed > 0 and consumed == before[number].size and item not in next { next += [item] }
+  }
+  Ok(next)
+}
+
+# Serves one queue of a device and pulses its interrupt line when it used buffers.
+proc notify(board: Board, device: Int, queue: Int) -> Result[Board, Error] {
+  let before = board.bus[device].queues
+  let done = block.notify(board.slots[device].model, before, board.memory, queue)?
+  let pending = schedule(board.pending, device, before, done.queues)?
+  let updated = {...board, slots: with_slot(board.slots, device, done.device), pending}
+  if done.interrupts.is_empty() { return Ok(updated) }
+  let bus = with_bus(updated.bus, device, transport.interrupted({...updated.bus[device], queues: done.queues}))
+  # The virtio-mmio line is level-high: asserted until the driver acks the status.
+  hvf.set_spi(updated.vm, layout.virtio_intid(device), true)?
+  Ok({...updated, bus: bus})
+}
+
+# The board after a transport event: activation validates the configured queues,
+# a reset restores the model and drops its retries, a notification serves a queue.
+proc after_event(board: Board, device: Int, event: transport.Event) -> Result[Board, Error] {
+  match event {
+    transport.Nothing => Ok(board)
+    transport.Activate => {
+      for queue in board.bus[device].queues {
+        if queue.ready {
+          if let Err(_) = ring.validate(queue, board.memory.ranges) {
+            return Ok({...board, bus: with_bus(board.bus, device, transport.failed(board.bus[device]))})
+          }
+        }
+      }
+      Ok(board)
+    }
+    transport.Reset => {
+      let reset = block.reset(board.slots[device].model)?
+      Ok({...board, slots: with_slot(board.slots, device, reset), pending: [item for item in board.pending if item.device != device]})
+    }
+    transport.Notify(queue) => notify(board, device, queue)
+  }
+}
+
+# The little-endian bytes of a guest value of size bytes.
+pure pack_guest(value: Int, size: Int) -> Result[Bytes, Error] {
+  if size == 8 { bytes.pack_signed(value, 8, "little") } else { bytes.pack_le(masked(value, size), size) }
+}
+
+# A guest access to the virtio-mmio frames.
+proc virtio_access(board: Board, device: Int, offset: Int, size: Int, write: Bool, value: Int) -> Result[Acted, Error] {
+  if write {
+    let before = board.bus[device]
+    let done = transport.write(before, offset, pack_guest(value, size)?)?
+    let updated = {...board, bus: with_bus(board.bus, device, done.transport)}
+    let after = after_event(updated, device, done.event)?
+    # The driver acknowledged the interrupt: the line drops when no status remains.
+    if before.interrupt != 0 and after.bus[device].interrupt == 0 {
+      hvf.set_spi(after.vm, layout.virtio_intid(device), false)?
+    }
+    return Ok(Acted(board: after, value: 0))
+  }
+  let data = transport.read(board.bus[device], block.configuration(board.slots[device].model), offset, size)?
+  if data.len() < size { return Ok(Acted(board: board, value: 0)) }
+  Ok(Acted(board: board, value: bytes.unpack_le(data, size, offset: 0)?))
+}
+
 proc mmio(board: Board, address: Int, size: Int, write: Bool, value: Int) -> Result[Acted, Error] {
   if address >= layout.UART and address < layout.UART + layout.DEVICE_SIZE {
     return serial(board, address, size, write, value)
+  }
+  let frames = board.slots.len() * layout.VIRTIO_SIZE
+  if address >= layout.VIRTIO and address < layout.VIRTIO + frames {
+    let device = (address - layout.VIRTIO) / layout.VIRTIO_SIZE
+    let offset = (address - layout.VIRTIO) % layout.VIRTIO_SIZE
+    return virtio_access(board, device, offset, size, write, value)
   }
   Ok(Acted(board: board, value: 0))
 }
@@ -314,10 +413,30 @@ proc prepare(vcpu: hvf.Vcpu, index: Int, entry: Int, fdt: Int) -> Result[Cpu, Er
 
 # Boots the machine described by the configuration: RAM, kernel, initrd, device
 # tree, GIC and the first processor. Every other processor waits for PSCI CPU_ON.
+# Opens the drives of a machine as block devices. The caller owns the opened
+# ones when one fails.
+proc open_slots(described: machine.Machine) -> Result[List[Slot], Error] {
+  var opened: List[Slot] = []
+  let attempt = try {
+    if described.drives.len() > layout.VIRTIO_DEVICES { Err(errors.VmmError.Invalid("too many drives"))? }
+    for drive in described.drives { opened += [Slot(id: drive.id, model: block.open(drive)?)] }
+  }
+  match attempt {
+    Ok(_) => Ok(opened)
+    Err(problem) => {
+      var cleanup: List[Error] = []
+      for slot in opened {
+        if let Err(failure) = block.close(slot.model) { cleanup += [failure] }
+      }
+      if cleanup.is_empty() { return Err(problem) }
+      Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
+    }
+  }
+}
+
 proc build(described: machine.Machine) -> Result[Board, Error] {
   guard let boot = described.boot else { return Err(errors.VmmError.Invalid("no boot source")) }
-  # The arm64 board has no device models yet: refuse what it cannot give the guest.
-  if !described.drives.is_empty() { return Err(errors.VmmError.Unsupported("drives on Apple Silicon")) }
+  # Network and vsock have no device model on Apple Silicon yet.
   if !described.interfaces.is_empty() { return Err(errors.VmmError.Unsupported("network interfaces on Apple Silicon")) }
   if described.vsock != null { return Err(errors.VmmError.Unsupported("vsock on Apple Silicon")) }
   let most = hvf.max_vcpus()?
@@ -330,6 +449,9 @@ proc build(described: machine.Machine) -> Result[Board, Error] {
     return Err(errors.VmmError.Invalid(f"memory size {described.memory} bytes"))
   }
   let ram = layout.memory(p".", size)?
+  let slots = open_slots(described)?
+  let bus = [transport.fresh(block.TYPE, block.features(slot.model), block.QUEUES) for slot in slots]
+  let built = try {
   let vm = hvf.create()?
   hvf.map_memory(vm, ram.map, 0, size, layout.RAM_BASE)?
   hvf.create_gic(vm, described.vcpus)?
@@ -350,14 +472,26 @@ proc build(described: machine.Machine) -> Result[Board, Error] {
     initrd_size = length
   }
   let fdt = layout.fdt_address(size)
-  let tree = board.encode(described.vcpus, size, boot.arguments, initrd_start, initrd_size)?
+  let tree = board.encode(described.vcpus, size, boot.arguments, initrd_start, initrd_size, devices: slots.len())?
   guest.write(ram, fdt, tree)?
   var cpus: List[Cpu] = []
   for index in range(described.vcpus) {
     let vcpu = hvf.add_vcpu(vm)?
     cpus += [prepare(vcpu, index, placed.entry, fdt)?]
   }
-  Ok(Board(vm:, memory: ram, uart: uart.Uart(), cpus:))
+  Board(vm:, memory: ram, uart: uart.Uart(), cpus:, slots:, bus:)
+  }
+  match built {
+    Ok(board) => Ok(board)
+    Err(problem) => {
+      var cleanup: List[Error] = []
+      for slot in slots {
+        if let Err(failure) = block.close(slot.model) { cleanup += [failure] }
+      }
+      if cleanup.is_empty() { return Err(problem) }
+      Err(errors.VmmError.Host(errors.combined(problem, cleanup)), cause: problem)
+    }
+  }
 }
 
 pure refusal(problem: Error) -> http.Response {
@@ -430,6 +564,7 @@ proc close_monitor(monitor: Monitor) {
   if let machine = monitor.board {
     for cpu in machine.cpus { let _ = hvf.destroy_vcpu(cpu.vcpu) }
     let _ = hvf.destroy(machine.vm)
+    for slot in machine.slots { let _ = block.close(slot.model) }
     let _ = guest.release(machine.memory)
   }
   if let api = monitor.server { let _ = server.close(api) }
@@ -473,6 +608,13 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
   while true {
     if current.control.phase == routes.Running {
       guard let machine = current.board else { return Err(errors.VmmError.State("the machine has not started")) }
+      if !machine.pending.is_empty() {
+        let item = machine.pending[0]
+        let rest = {...machine, pending: machine.pending[1..]}
+        let served = if transport.active(rest.bus[item.device]) { notify(rest, item.device, item.queue)? } else { rest }
+        current = {...current, board: served}
+        continue
+      }
       var resumed = machine.cpus
       for index in range(machine.cpus.len()) {
         let cpu = machine.cpus[index]
