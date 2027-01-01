@@ -44,7 +44,9 @@ pure trial(name: Str) -> Result[Trial] {
 }
 
 const MONITOR = "/laputa/.out/asterinas-firecracker/bin/firecracker"
-const DURATION = rx" [0-9.]+m?s$"
+# xsht prints the duration of each test after its status: 978ms, 12s, 2.1s,
+# 1m, 1m2s, 1h, 1h2m. It is timing, not a result.
+const DURATION = rx" ([0-9.]+ms|[0-9.]+s|[0-9.]+m[0-9.]+s|[0-9.]+m|[0-9.]+h[0-9.]+m|[0-9.]+h)$"
 const PATIENCE = 110000
 # The root has no commands but busybox. Runs a program; if it fails or hangs, shows the ends of what its guests and
 # monitors said. All they write goes to memory, so that no disk delays them.
