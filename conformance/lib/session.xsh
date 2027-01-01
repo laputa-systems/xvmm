@@ -126,6 +126,10 @@ proc sandbox_profile(subject: Subject, dir: Path, homes: List[Str], allowance: A
     "(deny file-write*)",
     f"(allow file-write* (subpath \"{work.display()}\"))",
     "(allow file-write* (literal \"/dev/null\"))",
+    # Hard links and clones alias another file's bytes: they stay closed so a
+    # file the profile denies reading cannot be reached through the case dir.
+    "(deny file-link)",
+    "(deny file-clone)",
   ]
   # Local Unix sockets stay reachable: the monitor binds its API and vsock
   # listeners anywhere, and the vsock cases have it connect to the harness
@@ -148,6 +152,15 @@ proc sandbox_profile(subject: Subject, dir: Path, homes: List[Str], allowance: A
     f"(deny file-read* (subpath \"{users.display()}\"))",
     f"(allow file-read-metadata (subpath \"{users.display()}\"))",
   ]
+  # The evaluator's own copies stay unreadable wherever they are staged: the
+  # corpus directories and the temporary roots a staging copy could live in.
+  for entry in homes { lines += [f"(deny file-read* (subpath \"{entry}\"))"] }
+  var temps: List[Str] = ["/private/tmp", "/private/var/folders", "/tmp", "/var/folders"]
+  let temp = env.get("TMPDIR") ?? ""
+  var trimmed = temp
+  while trimmed.ends_with("/") { trimmed = trimmed[..trimmed.byte_len() - 1] }
+  if trimmed != "" and trimmed not in temps { temps += [trimmed] }
+  for temp in temps { lines += [f"(deny file-read* (subpath \"{temp}\"))"] }
   lines += [
     f"(allow file-read* (subpath \"{runtime.parent().display()}\"))",
     f"(allow file-read* (subpath \"{source.display()}\"))",

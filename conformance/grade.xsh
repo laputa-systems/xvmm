@@ -109,8 +109,10 @@ proc aboard() -> Result[Remote, Error] {
     if id in outbound { rows[id] = row }
   }
   fail f"{name} graded {rows.len()} of {outbound.len()} cases sent to it" unless rows.len() == outbound.len()
-  for {key, value} in report.derived { fail f"both hosts reported derived {key}" if key in proven
-    proven[key] = value }
+  for {key, value} in report.derived {
+    fail f"both hosts reported derived {key}" if key in proven or key in derived
+    proven[key] = value
+  }
   Ok(Remote(rows:, derived: proven))
 }
 let remote = aboard()?
