@@ -119,9 +119,11 @@ proc launch(dir: Path, line: List[Str]) -> Result[Session] {
       yield unix.open_fd(place / name, write: true)?
     }
   }
+  # The monitor runs in the directory of its case: the Linux sandbox changes
+  # there, and the Apple Silicon host runs the monitor directly.
   let command = process.command_argv(
     line[0], [line[0].split("/")[-1], @line[1..]],
-    stdin: place / "input", stdout: place / "console", stderr: place / "errors", new_session: true,
+    cwd: dir, stdin: place / "input", stdout: place / "console", stderr: place / "errors", new_session: true,
   )
   Ok(Session(dir:, pid: process.spawn(command)?.pid, input: descriptors[0], wire: descriptors[1], api: dir / "api.sock"))
 }
