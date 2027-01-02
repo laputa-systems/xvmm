@@ -54,9 +54,13 @@ const EC_SYSRG_TRAP = 24
 const EC_INSTRUCTION_ABORT = 32
 const EC_DATA_ABORT = 36
 
-# One virtual CPU of the board: its framework handle, whether it is powered on
-# and whether it has a run in flight whose exit is not yet taken.
-type Cpu = {vcpu: hvf.Vcpu, index: Int, on: Bool, running: Bool}
+# The interrupt mask bit of PSTATE.
+const IRQ_MASKED = 128
+
+# One virtual CPU of the board: its framework handle, whether it is powered on,
+# whether it has a run in flight whose exit is not yet taken, and whether it
+# entered the guest since the last virtio line went up.
+type Cpu = {vcpu: hvf.Vcpu, index: Int, on: Bool, running: Bool, offered: Bool = false}
 
 # One virtio device of the board: its name in the machine description and its
 # block model.
@@ -209,19 +213,44 @@ pure schedule(pending: List[Pending], device: Int, before: List[ring.Queue], aft
   Ok(next)
 }
 
+# Raises the SPI line of a virtio device. The framework samples a line when a
+# processor enters the guest: one that drops before then loses the interrupt and
+# one still up at a later entry raises it again. So it stays up until the driver
+# acknowledges the status, the only processor leaves the guest having taken the
+# interrupt, or 1 ms passes without an exit.
+proc raise_line(board: Board, device: Int) -> Result[Board, Error] {
+  hvf.set_spi(board.vm, layout.virtio_intid(device), true)?
+  Ok({
+    ...board, lines: if device in board.lines { board.lines } else { [@board.lines, device] },
+    cpus: [{...cpu, offered: false} for cpu in board.cpus],
+  })
+}
+
 # Applies what a served device left: the model, its queues in the transport and,
-# when it used buffers, the interrupt line. The SPI line is asserted and the
-# monitor drops it once the guest had a chance to take the pending interrupt, so
-# one notification raises one interrupt while the status stays readable until
-# the driver acknowledges it.
+# when it used buffers, the interrupt line.
 proc served(board: Board, device: Int, before: List[ring.Queue], done: devices.Served) -> Result[Board, Error] {
   let pending = schedule(board.pending, device, before, done.queues)?
   let changed = {...board.bus[device], queues: done.queues}
   let bus = with_bus(board.bus, device, if done.interrupts.is_empty() { changed } else { transport.interrupted(changed) })
   let updated = {...board, slots: with_slot(board.slots, device, done.model), pending, bus}
   if done.interrupts.is_empty() { return Ok(updated) }
-  hvf.set_spi(updated.vm, layout.virtio_intid(device), true)?
-  Ok({...updated, lines: [@updated.lines, device]})
+  raise_line(updated, device)
+}
+
+proc lower_lines(board: Board) -> Result[Board, Error] {
+  for device in board.lines { hvf.set_spi(board.vm, layout.virtio_intid(device), false)? }
+  Ok({...board, lines: []})
+}
+
+# The board after a processor left the guest. A processor that entered with the
+# lines up and has interrupts enabled took them. Which processor an SPI goes to is
+# the guest's choice, so this tells nothing when there are several.
+proc left(board: Board, index: Int) -> Result[Board, Error] {
+  let cpu = board.cpus[index]
+  let after = {...board, cpus: with_cpu(board.cpus, index, {...cpu, running: false})}
+  if board.lines.is_empty() or board.cpus.len() != 1 or !cpu.offered { return Ok(after) }
+  if hvf.get_reg(cpu.vcpu, .CPSR)?.word_and(IRQ_MASKED) != 0 { return Ok(after) }
+  lower_lines(after)
 }
 
 # Serves one queue of a device the driver notified.
@@ -275,6 +304,10 @@ proc virtio_access(board: Board, device: Int, offset: Int, size: Int, write: Boo
     let done = transport.write(board.bus[device], offset, pack_guest(value, size)?)?
     let updated = {...board, bus: with_bus(board.bus, device, done.transport)}
     let after = after_event(updated, device, done.event)?
+    if device in after.lines and after.bus[device].interrupt == 0 {
+      hvf.set_spi(after.vm, layout.virtio_intid(device), false)?
+      return Ok(Acted(board: {...after, lines: [line for line in after.lines if line != device]}, value: 0))
+    }
     return Ok(Acted(board: after, value: 0))
   }
   let data = transport.read(board.bus[device], devices.configuration(board.slots[device].model), offset, size)?
@@ -547,8 +580,7 @@ proc quiesce(monitor: Monitor) -> Result[Monitor, Error] {
     let cpu = board.cpus[index]
     if cpu.running {
       let exit = hvf.take_exit(cpu.vcpu)?
-      board = {...board, cpus: with_cpu(board.cpus, index, {...cpu, running: false})}
-      let turned = step(board, index, exit)?
+      let turned = step(left(board, index)?, index, exit)?
       board = turned.board
     }
   }
@@ -566,8 +598,7 @@ proc replace_drive(board: Board, id: Str, path: Path) -> Result[Swapped, Error] 
       let previous = board.slots[index].model
       let opened = devices.open_replacement(previous, path)?
       let bus = with_bus(board.bus, index, transport.reconfigured(board.bus[index]))
-      hvf.set_spi(board.vm, layout.virtio_intid(index), true)?
-      let changed = {...board, slots: with_slot(board.slots, index, opened), bus: bus, lines: [@board.lines, index]}
+      let changed = raise_line({...board, slots: with_slot(board.slots, index, opened), bus: bus}, index)?
       return Ok(Swapped(board: changed, previous: previous))
     }
   }
@@ -676,14 +707,13 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
         let cpu = machine.cpus[index]
         if cpu.on and !cpu.running {
           hvf.resume(cpu.vcpu)?
-          resumed = with_cpu(resumed, index, {...cpu, running: true})
+          resumed = with_cpu(resumed, index, {...cpu, running: true, offered: true})
         }
       }
       var board = {...machine, cpus: resumed}
       if !board.lines.is_empty() {
-        let _ = unix.poll_fds([], timeout: 1ms)?
-        for device in board.lines { hvf.set_spi(board.vm, layout.virtio_intid(device), false)? }
-        board = {...board, lines: []}
+        let running = [Wait(fd: cpu.vcpu.exited, events: ["readable"]) for cpu in board.cpus if cpu.running]
+        if unix.poll_fds(running, timeout: 1ms)?.is_empty() { board = lower_lines(board)? }
       }
       current = {...current, board: board}
     }
@@ -757,8 +787,7 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
           let cpu = machine.cpus[index]
           if cpu.running and cpu.vcpu.exited == entry.fd {
             let exit = hvf.take_exit(cpu.vcpu)?
-            let board = {...machine, cpus: with_cpu(machine.cpus, index, {...cpu, running: false})}
-            let turned = step(board, index, exit)?
+            let turned = step(left(machine, index)?, index, exit)?
             current = {...current, board: turned.board}
             if let status = turned.status { return Ok(status) }
             break
