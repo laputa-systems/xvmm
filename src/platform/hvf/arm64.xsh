@@ -216,8 +216,8 @@ pure schedule(pending: List[Pending], device: Int, before: List[ring.Queue], aft
 # Raises the SPI line of a virtio device. The framework samples a line when a
 # processor enters the guest: one that drops before then loses the interrupt and
 # one still up at a later entry raises it again. So it stays up until the driver
-# acknowledges the status, the only processor leaves the guest having taken the
-# interrupt, or 1 ms passes without an exit.
+# acknowledges the status or the only processor leaves the guest having taken the
+# interrupt. No time limit is safe: an entry can come late on a busy host.
 proc raise_line(board: Board, device: Int) -> Result[Board, Error] {
   hvf.set_spi(board.vm, layout.virtio_intid(device), true)?
   Ok({
@@ -710,12 +710,7 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
           resumed = with_cpu(resumed, index, {...cpu, running: true, offered: true})
         }
       }
-      var board = {...machine, cpus: resumed}
-      if !board.lines.is_empty() {
-        let running = [Wait(fd: cpu.vcpu.exited, events: ["readable"]) for cpu in board.cpus if cpu.running]
-        if unix.poll_fds(running, timeout: 1ms)?.is_empty() { board = lower_lines(board)? }
-      }
-      current = {...current, board: board}
+      current = {...current, board: {...machine, cpus: resumed}}
     }
     var waits: List[Wait] = []
     if let api = current.server {
