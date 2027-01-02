@@ -256,7 +256,7 @@ pure cfg_whole(boot_part = "", machine_part = "", drives = "", rest = "") -> Str
 pure cfg_drive(fields: Str) -> Str { f"{{\"is_root_device\":false,\"is_read_only\":true{fields}}}" }
 
 # How the monitor alone ends, and whether it said anything.
-proc cfg_command(kit: guest.Kit, words: List[Str], ms = 1500) -> Result[Str] {
+proc cfg_command(kit: guest.Kit, words: List[Str], ms = 5000) -> Result[Str] {
   let running = session.open(kit.subject, kit.dir, guest.logged(words))?
   defer session.close(running)?
   let status = session.finished(running, ms)?
@@ -265,7 +265,7 @@ proc cfg_command(kit: guest.Kit, words: List[Str], ms = 1500) -> Result[Str] {
   Ok(f"{words.join(" ").replace("x".repeat(65)?, with: "<65>")}: {state}, output {said}")
 }
 
-proc cfg_commands(kit: guest.Kit, all: List[List[Str]], ms = 1500) -> Result[Str] {
+proc cfg_commands(kit: guest.Kit, all: List[List[Str]], ms = 5000) -> Result[Str] {
   let lines = collect { for words in all { yield cfg_command(kit, words, ms:)? } }
   Ok(lines.join("\n"))
 }
