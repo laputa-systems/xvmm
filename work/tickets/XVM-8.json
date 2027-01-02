@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-8"
+  },
+  "title": "XV2.3: implement the guest agent protocol",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No qualified XSH guest exec and cancellation protocol exists.",
+  "recommendation": "Implement bounded guest exec, stdio, exit, cancel, policy and reset; use the sandbox-runtime adapter fixture.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen agent tests verify stdio, exit, cancellation, reset and refusal of host execution."
+  ],
+  "scope": [
+    "src/agent",
+    "tests/agent",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

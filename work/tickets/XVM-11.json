@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-11"
+  },
+  "title": "XV3.1: freeze the performance baseline",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No native experiment baseline is qualified; performance is closed until correctness.",
+  "recommendation": "After correctness and applicable branch qualification, freeze workloads, noise rules and paired measurements. If XV2 branch work has opened, also wait for its gate.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains correctness controls.",
+    "Baseline receipts include interleaved native comparisons, samples, variance, host identity and independent review."
+  ],
+  "scope": [
+    "dev",
+    "conformance",
+    "docs/roadmap.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

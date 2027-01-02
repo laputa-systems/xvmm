@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-13"
+  },
+  "title": "XV3.3: qualify a release and seek rollout authorization",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No release or rollout is authorized by correctness or performance evidence alone.",
+  "recommendation": "Run native and performance gates with independent review and seek explicit owner authorization before release or rollout.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains correctness controls.",
+    "Frozen release qualification passes all native and performance profiles and has an explicit owner checkpoint."
+  ],
+  "scope": [
+    "conformance",
+    "dev",
+    "docs/roadmap.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-12"
+    }
+  ]
+}

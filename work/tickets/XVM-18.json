@@ -1,0 +1,29 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-18"
+  },
+  "title": "Later: qualify extended checkpoint storage and live fork",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Sparse content-addressed history, portable images and live fork are not qualified.",
+  "recommendation": "Scope the storage and live-fork contracts after branch qualification and freeze their cases.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen storage and live-fork cases prove durability, isolation and portability."
+  ],
+  "scope": [
+    "src/checkpoint",
+    "src/branch",
+    "tests/checkpoint",
+    "tests/branch"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-10"
+    }
+  ]
+}

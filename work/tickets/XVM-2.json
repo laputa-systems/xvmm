@@ -1,0 +1,25 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-2"
+  },
+  "title": "XV0.2 / XV1.16: qualify Apple Silicon HVF",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Only 126 of 178 M-ARM cases were frozen and native at the recorded epoch; snapshot, security, refusals and provenance remain.",
+  "recommendation": "Complete and freeze the missing profiles without changing accepted cases; run the HVF witness and qualify on Apple Silicon.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run abi-probe passes on authorized Apple Silicon.",
+    "bootstrap/buildlib-tasks dev/lanes.xsh status shows every required arm64-hvf case native without losing prior IDs."
+  ],
+  "scope": [
+    "src/platform/hvf",
+    "tests/host",
+    "conformance"
+  ],
+  "capabilities": [
+    "apple-silicon-hvf-host"
+  ]
+}

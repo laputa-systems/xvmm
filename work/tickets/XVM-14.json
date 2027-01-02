@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-14"
+  },
+  "title": "XV4.1: extend Asterinas guest qualification",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The existing XV1 guest cohort does not establish the full native XSH corpus and recovery behavior.",
+  "recommendation": "Extend the pinned guest cohort and distinguish guest defects from monitor defects.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen Asterinas guest checks compare each ID and complete ten recovery rounds."
+  ],
+  "scope": [
+    "conformance",
+    "docs/architecture.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

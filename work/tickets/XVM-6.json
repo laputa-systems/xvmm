@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-6"
+  },
+  "title": "XV2.1: build versioned checkpoint manifests",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The branchable-machine checkpoint contract has no qualified native implementation.",
+  "recommendation": "Freeze the XV2 corpus and implement exact identity, durable generation DAG and integrity checks.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "A frozen checkpoint qualification checks CPU, device, image and runtime identity, integrity and crash durability."
+  ],
+  "scope": [
+    "src/checkpoint",
+    "tests/checkpoint",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

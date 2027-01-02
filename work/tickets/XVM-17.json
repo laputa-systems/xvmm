@@ -1,0 +1,29 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-17"
+  },
+  "title": "Later: qualify portable cross-host checkpoints",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Same-architecture portability and KVM/HVF arm64 migration have no two-host proof.",
+  "recommendation": "After branch qualification, define the CPU contract and qualify migration on two authorized hosts.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen portability cases and independent two-host evidence prove the compatible CPU contract and migration."
+  ],
+  "scope": [
+    "src/checkpoint",
+    "src/branch",
+    "tests/checkpoint",
+    "tests/branch"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-10"
+    }
+  ]
+}

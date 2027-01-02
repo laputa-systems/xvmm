@@ -1,0 +1,35 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-10"
+  },
+  "title": "XV2.5: qualify branchable machines",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The XV2 gate requires integrated proof of all new and retained cases and independent review.",
+  "recommendation": "Run the complete branch qualification on authorized hosts and seek its owner checkpoint.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen branch qualification and retained XV1 cases pass with independent review and the owner checkpoint."
+  ],
+  "scope": [
+    "conformance",
+    "docs/roadmap.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-7"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-8"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-9"
+    }
+  ]
+}

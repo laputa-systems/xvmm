@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-23"
+  },
+  "title": "Run a pinned fleet build in XVMM machine branches",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No trusted fleet worker uses XVMM yet.",
+  "recommendation": "Run one pinned fleet build on concurrent branches of a stopped disk. Use XV2 checkpoints only if disk branches prove insufficient, and after their XV1 prerequisites. Guests stay trusted, private and free of credentials.",
+  "done_when": [
+    "Concurrent branches of one stopped disk complete the same pinned build with read-only inputs, separate caches and denied egress.",
+    "Explicit artifacts, cancellation and cleanup are shown on a grading host."
+  ],
+  "scope": [
+    "docs",
+    "src",
+    "tests"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-22"
+    }
+  ]
+}

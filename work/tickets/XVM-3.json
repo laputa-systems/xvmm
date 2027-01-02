@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-3"
+  },
+  "title": "XV0.3: review upstream test inventory and variants",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Inventory dispositions and all 87 replay-nominated selected nodes still require per-variant assertion review.",
+  "recommendation": "Compare the pinned upstream assertions with their cases; freeze any correct mapping in an independently reviewed evaluator epoch.",
+  "done_when": [
+    "XSH_MODULE_PATH pointing to the pinned hillclimb tools, xsh dev/status.xsh passes inventory and collection validation.",
+    "Every selected upstream variant has a reviewed disposition, fixture, oracle and distinct evidence where required."
+  ],
+  "scope": [
+    "conformance",
+    "docs/parity.md",
+    "docs/roadmap.md"
+  ]
+}
