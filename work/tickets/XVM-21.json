@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-21"
+  },
+  "title": "Report the XSH spliced collect compiler defect",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The roadmap records an XSH compiler defect with a spliced inline collect; the historical reproduction was kept only in scratch.",
+  "recommendation": "Reconstruct a minimal local reproduction and prepare an attributable report without changing the campaign pin; publication requires separate authority.",
+  "done_when": [
+    "xsht check accepts or reproducibly diagnoses the minimal witness against the pinned runtime.",
+    "The reproducible failure, runtime identity and upstream report are recorded without changing accepted conformance cases."
+  ],
+  "scope": [
+    "docs/lanes.md",
+    "docs/roadmap.md",
+    "bootstrap"
+  ]
+}

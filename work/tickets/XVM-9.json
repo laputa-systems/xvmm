@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-9"
+  },
+  "title": "XV2.4: qualify immutable machine images",
+  "priority": "P2",
+  "state": "open",
+  "problem": "A qualified buildlib and Laputa image manifest for branchable machines is missing.",
+  "recommendation": "Support immutable manifests and raw disk/initramfs inputs using existing fleet facilities; add no registry.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen image tests verify immutable manifests, raw inputs and existing OCI integration."
+  ],
+  "scope": [
+    "src/image",
+    "tests/image",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

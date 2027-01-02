@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-22"
+  },
+  "title": "Qualify the CTRS guest on KVM and HVF",
+  "priority": "P1",
+  "state": "open",
+  "problem": "CTRS ran containers through XVMM in a trial, but with a forced stop on KVM, a disk without a journal and fixture kernels.",
+  "recommendation": "Use pinned inputs on admitted private KVM and HVF hosts, a journaled disk and a qualified CTRS kernel. CTRS owns its kernel, guest protocol and staged workspaces. Send a defect found here to the XV1 unit that owns its cause.",
+  "done_when": [
+    "On each host the trial shows ordinary power-off, restart, interrupted shutdown, parent death and correct capacity on a sparse disk.",
+    "The CTRS trial record names the exact XVMM and CTRS revisions, the kernel and the commands."
+  ],
+  "scope": [
+    "docs",
+    "src",
+    "tests"
+  ],
+  "depends_on": []
+}

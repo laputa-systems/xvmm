@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-7"
+  },
+  "title": "XV2.2: implement isolated machine branches",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Pause, checkpoint, restore, rewind and independent branch recovery are not qualified.",
+  "recommendation": "Implement isolated RAM and disk branches with crash recovery and no guest secrets in reusable templates.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen branch cases prove parent, child and sibling isolation, recovery and cancellation."
+  ],
+  "scope": [
+    "src/branch",
+    "tests/branch",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-6"
+    }
+  ]
+}
