@@ -128,6 +128,21 @@ The controller rejected its first full grade on `L-X86:CFG/id`. The shared runne
 - Require pinned Laputa harness coverage for each Asterinas consumer ID. Keep all six blocked until that coverage exists and can be frozen in a reviewed epoch.
 - One Laputa test may support multiple IDs only with distinct observable evidence for each. Check restore and isolation separately before crediting both. If the harness cannot distinguish them, block the unsupported claim and fix the mapping in a reviewed epoch.
 
+### CTRS consumer trials (2027-01-01)
+
+Owner direction: XVMM is the fleet's owned microVM substrate. Firecracker parity is its first correctness milestone. Smolvm and libkrun stay independent references. CTRS is the first container-engine consumer, and trusted disposable usr workers are next. XVMM gains no container engine, scheduler, registry or VM management layer. Buildlib keeps VM supervision.
+
+The [CTRS trial record](https://github.com/joshuarli/ctrs/blob/2db2ca8b8eb515a7d91d8730d5660b3ed393bc05/docs/evidence/xvmm-guest.md) used XVMM `dead7be`. Stock Docker ran containers through CTRS on Threadripper x86-64 KVM with PCI and on Apple Silicon HVF. On HVF, two sequential clones of a stopped disk each compiled usr's `su-exec`. Limits of that evidence:
+
+- The KVM engine run ended in a forced stop. An opt-in x86 reset then gave a clean exit in the standalone guest probe only.
+- The disk had no journal, and the kernels were XVMM's fixtures, not the CTRS kernel.
+- It is not conformance, isolation, concurrency or production evidence, and accepts no XV1 ID.
+
+1. **P1, CTRS guest, beside XV1.** Use pinned inputs on admitted private KVM and HVF hosts, a journaled disk and a qualified CTRS kernel. Show ordinary x86 power-off, restart, interrupted shutdown, parent death, and correct capacity on a sparse disk. CTRS owns its kernel, guest protocol and staged workspaces. A defect here goes to the XV1 unit that owns its cause.
+2. **P2, trusted worker, after P1.** Run one pinned fleet build on concurrent branches of a stopped disk, with read-only inputs, separate caches, denied egress, explicit artifacts, cancellation and cleanup. Use XV2 checkpoints only if disk branches prove insufficient, and after their XV1 prerequisites.
+
+The 640-case evaluator, controller sequence and signed review do not change. A consumer pass replaces no required gate, and scoring consumer cases needs a reviewed epoch. Guests stay trusted, private and free of credentials. Native Linux CTRS and macOS VZ stay the defaults until parity, an isolation review, recovery evidence and the owner approve a change.
+
 ## Charter
 
 - The product is an XSH-native microVM monitor, not an XSH wrapper around Firecracker, libkrun, QEMU or BloodVM. Those are independent references only. One unprivileged process per VM, no privileged daemon, no guest-facing host pointers, no general-purpose machine emulation. No hidden delegation in the admitted subject.
