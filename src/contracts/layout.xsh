@@ -54,6 +54,10 @@ export const SERIAL_PORT = 1016
 export const SERIAL_LINE = 4
 ## Keyboard port: 0x60.
 export const KEYBOARD_PORT = 96
+## ACPI sleep control register: 0x604.
+export const SLEEP_CONTROL_PORT = 1540
+## ACPI sleep status register: 0x606.
+export const SLEEP_STATUS_PORT = 1542
 ## First device line.
 export const FIRST_DEVICE_LINE = 5
 ## Last device line.

@@ -17,6 +17,15 @@ const OEM_ID = "XVMM  "
 const COM1_AML = b"\x5b\x82\x43\x04\x2e\x5f\x53\x42\x5f\x43\x4f\x4d\x31\x08\x5f\x48\x49\x44\x0c\x41\xd0\x05\x01\x08\x5f\x55\x49\x44\x0a\x00\x08\x5f\x44\x44\x4e\x0d\x43\x4f\x4d\x31\x00\x08\x5f\x43\x52\x53\x11\x16\x0a\x13\x89\x06\x00\x03\x01\x04\x00\x00\x00\x47\x01\xf8\x03\xf8\x03\x01\x08\x79\x00"
 const PS2_AML = b"\x5b\x82\x43\x04\x2e\x5f\x53\x42\x5f\x50\x53\x32\x5f\x08\x5f\x48\x49\x44\x0c\x41\xd0\x03\x03\x14\x09\x5f\x53\x54\x41\x00\xa4\x0a\x0f\x08\x5f\x43\x52\x53\x11\x1e\x0a\x1b\x47\x01\x60\x00\x60\x00\x01\x01\x47\x01\x64\x00\x64\x00\x01\x01\x89\x06\x00\x03\x01\x01\x00\x00\x00\x79\x00"
 
+# Name (\_S5, Package (2) { 0, 0 }): the S5 sleep type the guest writes to
+# sleep_control, paired with SLP_EN, to power off (ACPI 6.5 section 5.2.9).
+const S5_AML = b"\x08\x5f\x53\x35\x5f\x12\x04\x02\x00\x00"
+
+# A SystemIO Generic Address Structure for a 16-bit register at port.
+pure sleep_address(port: Int) -> Result[Bytes, Error] {
+  Ok(bytes.concat([bytes.from_ints([1, 16, 0, 2])?, bytes.pack_le(port, 8)?]))
+}
+
 # AML encoders for the PCI host bridge \_SB_.PC00 that Linux enumerates PCI
 # through (ACPI 6.5 section 20). Its _CRS resource template gives bus 0, the
 # legacy 0xcf8 configuration ports, the ECAM window at PCI_CONFIG and the
@@ -136,7 +145,7 @@ pure table(signature: Str, revision: Int, table_id: Str, body: Bytes) -> Result[
 ## in its XSDT.
 export proc write_acpi(ram: guest.Memory, cpus: Int, pci: Bool) -> Result[Unit, Error] {
   return Err(errors.VmmError.Invalid(f"ACPI processor count {cpus}")) if cpus < 1 or cpus > machine.MAX_VCPUS
-  let tables_body = if pci { bytes.concat([COM1_AML, PS2_AML, pci_root_aml()?]) } else { bytes.concat([COM1_AML, PS2_AML]) }
+  let tables_body = if pci { bytes.concat([COM1_AML, PS2_AML, S5_AML, pci_root_aml()?]) } else { bytes.concat([COM1_AML, PS2_AML, S5_AML]) }
   let dsdt = table("DSDT", 2, "XVMMDSDT", tables_body)?
   var fadt_body = bytes.zero(240)?
   fadt_body = wire.put(fadt_body, 4, layout.EBDA, 4)?    # dsdt at 0x028
@@ -144,6 +153,8 @@ export proc write_acpi(ram: guest.Memory, cpus: Int, pci: Bool) -> Result[Unit, 
   fadt_body = wire.put(fadt_body, 76, 1048624, 4)?       # flags at 0x070: 0x100030
   fadt_body = wire.put(fadt_body, 95, 5, 1)?             # fadt_minor_version at 0x083
   fadt_body = wire.put(fadt_body, 104, layout.EBDA, 8)?  # x_dsdt at 0x08c
+  fadt_body = wire.splice(fadt_body, 208, sleep_address(layout.SLEEP_CONTROL_PORT)?)?  # sleep_control_reg at 0x0f4
+  fadt_body = wire.splice(fadt_body, 220, sleep_address(layout.SLEEP_STATUS_PORT)?)?   # sleep_status_reg at 0x100
   let fadt = table("FACP", 6, "XVMMFADT", fadt_body)?
   let entries = collect {
     for index in range(cpus) {

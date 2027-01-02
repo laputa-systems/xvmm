@@ -20,6 +20,16 @@ proc checked(ram: guest.Memory, address: Int, signature: Bytes) -> Result[Bytes,
   Ok(data)
 }
 
+pure sleep_registers(fadt: Bytes) -> Bool {
+  var checked = true
+  for pair in [[244, layout.SLEEP_CONTROL_PORT], [256, layout.SLEEP_STATUS_PORT]] {
+    let at = pair[0]
+    let port = pair[1]
+    checked = checked and fadt[at..at + 4] == b"\x01\x10\x00\x02" and bytes.unpack_le(fadt, 8, offset: at + 4)? == port
+  }
+  checked
+}
+
 tempdir dir {
   let ram = guest.allocate(dir, layout.KERNEL_MIN)?
   defer ram.map.close()?
@@ -37,6 +47,8 @@ tempdir dir {
     assert dsdt == bytes.unpack_le(fadt, 8, offset: 140)?
     let dsdt_data = checked(ram, dsdt, b"DSDT")?
     assert dsdt_data.find(b"PC00") != null
+    assert dsdt_data.find(b"\x08_S5_\x12\x04\x02\x00\x00") != null
+    assert sleep_registers(fadt)
     let madt = checked(ram, bytes.unpack_le(xsdt, 8, offset: 44)?, b"APIC")?
     let mcfg = checked(ram, bytes.unpack_le(xsdt, 8, offset: 52)?, b"MCFG")?
     assert mcfg.len() == 60 and bytes.unpack_le(mcfg, 4, offset: 36)? == 0
@@ -61,6 +73,8 @@ tempdir dir {
   let fadt = checked(ram, bytes.unpack_le(xsdt, 8, offset: 36)?, b"FACP")?
   let dsdt = checked(ram, bytes.unpack_le(fadt, 4, offset: 40)?, b"DSDT")?
   assert dsdt.find(b"PC00") == null
+  assert dsdt.find(b"\x08_S5_\x12\x04\x02\x00\x00") != null
+  assert sleep_registers(fadt)
   let madt = checked(ram, bytes.unpack_le(xsdt, 8, offset: 44)?, b"APIC")?
   assert madt.len() == 56 + 2 * 8
   let area = guest.read(ram, layout.EBDA, layout.SYSTEM_END + 36 - layout.EBDA)?

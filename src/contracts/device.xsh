@@ -9,7 +9,7 @@
 export type Access[S] = {state: S, value: Bytes = b"", line_level: Bool? = null, output: Bytes = b"", action: Action}
 
 ## What the guest asked the machine to do.
-export enum Action { Continue, Reset, Shutdown }
+export enum Action { Continue, Reset, Shutdown, PowerOff }
 
 ## A descriptor the device waits for and the unix.poll_fds events it needs.
 export type Interest = {fd: Int, events: List[Str]}

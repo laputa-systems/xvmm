@@ -32,7 +32,12 @@ proc emit(monitor: Monitor, turn: board.Turn) -> Result[Turned] {
     io.write_stdout_bytes(turn.output)
     io.flush_stdout()
   }
-  let status = match turn.action { device.Continue => null, device.Reset => REBOOTED, device.Shutdown => FAILED }
+  let status = match turn.action {
+    device.Continue => null
+    device.Reset => REBOOTED
+    device.PowerOff => REBOOTED
+    device.Shutdown => FAILED
+  }
   Ok(Turned(monitor: {...monitor, board: turn.board}, status:))
 }
 
