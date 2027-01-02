@@ -1,6 +1,8 @@
 # Snapshot publication API v1
 
-The private control socket implements native snapshot creation, inspection and load on Linux x86_64. Start the monitor with `--snapshot-dir PATH` to grant an existing private directory. The client selects a slot and an explicit generation. Native load leaves the machine paused and requires a separate resume. The legacy `/snapshot/create` and `/snapshot/load` requests, their evidence and their error contracts remain distinct. Refuse unsupported replacement before touching either file. A refusal cannot earn successful publication credit.
+The private control socket implements native snapshot creation, inspection and load on Linux x86_64.
+The Apple Silicon Hypervisor.framework backend has no snapshot codec yet; the state it must capture and
+restore and the stores it reuses are in [hvf-snapshot.md](hvf-snapshot.md). Start the monitor with `--snapshot-dir PATH` to grant an existing private directory. The client selects a slot and an explicit generation. Native load leaves the machine paused and requires a separate resume. The legacy `/snapshot/create` and `/snapshot/load` requests, their evidence and their error contracts remain distinct. Refuse unsupported replacement before touching either file. A refusal cannot earn successful publication credit.
 
 The monitor pins the directory at startup with a no-follow directory open and checks its owner and mode again on each operation. It resolves single components through Linux `/proc/self/fd` on the retained descriptor. The supervisor controls the startup path and must reserve the directory for cooperating monitors, exclude other writers including legacy path clients, and ensure stable drive backings during capture. Each publisher takes an exclusive nonblocking `fs.lock` on the directory through commit or cleanup. Contention returns 409. First publication uses a no-replace rename. Replacement rechecks the current generation under the lock.
 

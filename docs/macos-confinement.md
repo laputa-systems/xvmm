@@ -106,14 +106,18 @@ and graded natively: `nonroot`, `path`, `symlink`, `fd`, `socket`, `secret`,
 
 - **Snapshot-dependent (34):** `SNAP/*` (28), `M-ARM:VSOCK/snapshot-disconnect`,
   and `M-ARM:API/create`, `load`, `override`, `refuse-uffd`,
-  `refuse-external-state`. The Apple Silicon monitor has no snapshot support: a
-  campaign-scale arm64 snapshot codec (vCPU general/system/SIMD registers through
-  `hv_get/set_reg`, `hv_get/set_sys_reg`, `hv_get/set_simd_reg`, vtimer
-  mask/offset, guest memory, virtio device and transport state, and the GIC
-  distributor/redistributor/ICC state). The GIC state accessors are the XSH gap:
-  `hv_gic_get/set_distributor_reg`, `hv_gic_get/set_redistributor_reg`,
-  `hv_gic_get/set_icc_reg` (XSH-789, PR #1962).
-- **Darwin-specific expectation gaps (2):** `M-ARM:PROVENANCE/exec-chain` reads
-  `/proc` maps (Linux only) and `M-ARM:PROVENANCE/sysroot` inspects an ELF
-  runtime (the macOS runtime is Mach-O); each needs its own darwin expectation
-  rather than a port of the Linux case.
+  `refuse-external-state`. The Apple Silicon monitor has no snapshot support; the
+  arm64 HVF codec that unlocks them is [hvf-snapshot.md](hvf-snapshot.md). The
+  GIC state accessors are the runtime gap: `hv_gic_get/set_distributor_reg`,
+  `hv_gic_get/set_redistributor_reg`, `hv_gic_get/set_icc_reg` (XSH-789, PR
+  #1972, open at `fa673299`; its finding: `hv_gic_get_redistributor_reg`
+  returns `HV_DENIED` until the vCPU's `MPIDR_EL1` affinity is set with
+  `hv_set_sys_reg(.MpidrEl1, ...)`).
+
+The two Darwin `PROVENANCE` cases grade Darwin observables instead of a port
+of the Linux cases: `exec-chain` names the monitor's sandbox-bound signed
+runtime copy, its program and its non-system text mappings (macOS has no
+`/proc`), and `sysroot` reads the Mach-O runtime binary, its linked libraries,
+codesign ad-hoc signature and entitlements. Both are in
+[expected.json](../conformance/expected.json) and
+[contract.json](../conformance/contract.json).

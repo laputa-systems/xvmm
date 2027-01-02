@@ -6,7 +6,5 @@
   "M-ARM:API/refuse-uffd": "the arm64 monitor has no snapshot support yet",
   "M-ARM:API/refuse-external-state": "the arm64 monitor has no snapshot support yet",
   "M-ARM:VSOCK/snapshot-disconnect": "the arm64 monitor has no snapshot support yet",
-  "M-ARM:SNAP/": "no M-ARM case script yet",
-  "M-ARM:PROVENANCE/exec-chain": "the exec-chain case reads /proc maps, which Linux only has",
-  "M-ARM:PROVENANCE/sysroot": "the sysroot case inspects the ELF runtime binary; the darwin runtime is Mach-O"
+  "M-ARM:SNAP/": "no M-ARM case script yet"
 }

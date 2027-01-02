@@ -54,13 +54,18 @@
 ##! refuse requires the refusal from the config file and the API.
 ##!
 ##! The PROVENANCE cases frozen here (candidate, wrong, missing, hung,
-##! recognition, runtime) run the AArch64 probe on the evaluator's own riddle
-##! and match the contract transcripts. runtime: the runtime bound into the
-##! sandbox is the ad-hoc signed copy the evaluator made at use from the
-##! verified unsigned pin, so its digest is compared with the derived digest
-##! recorded then (xsh.sha256 in the signed cache) and the copy must carry the
-##! hypervisor entitlement; exec-chain reads /proc and sysroot inspects an
-##! ELF, neither of which a macOS runtime has.
+##! recognition, runtime, exec-chain, sysroot) run the AArch64 probe on the
+##! evaluator's own riddle and match the contract transcripts. runtime: the
+##! runtime bound into the sandbox is the ad-hoc signed copy the evaluator made
+##! at use from the verified unsigned pin, so its digest is compared with the
+##! derived digest recorded then (xsh.sha256 in the signed cache) and the copy
+##! must carry the hypervisor entitlement. exec-chain is the Darwin exec chain:
+##! macOS has no /proc, so the process table names the monitor's executable and
+##! lsof names its text mappings; the sandbox permits no other program than the
+##! bound signed runtime. sysroot is the Darwin runtime binary: the Mach-O copy
+##! of the pinned unsigned release, its header, linked libraries, codesign
+##! ad-hoc signature and entitlements; it is not the Crabc-linked static PIE
+##! ELF the Linux runtime is.
 ##!
 ##! The IRQ cases are the arm64 board's own contract: the EL1 virtual timer
 ##! PPI 27 through the GICv3, the ns16550a console read and write, PSCI
@@ -745,6 +750,115 @@ proc provenance_refuses(kit: guest.Kit, program: Str?) -> Result[Str] {
 
 proc provenance_canned() -> Result[Str] { Ok(f"print {json.encode(provenance_riddle()?.answer.replace("\nexit 0", with: ""))?}\n") }
 
+# macOS provides its own code from the shared cache and the system framework
+# directories; anything else mapped is the monitor's own.
+pure system_code(path: Str) -> Bool {
+  path.starts_with("/usr/lib/") or path.starts_with("/System/") or path.starts_with("/Library/Apple/")
+}
+
+# The memory-mapped text paths lsof names for a process, in order.
+proc provenance_mapped(pid: Int) -> Result[List[Str], Error] {
+  let argv: List[Str] = ["/usr/sbin/lsof", "-p", f"{pid}", "-Fn"]
+  let done = run.capture --text --timeout=30s @argv
+  fail f"lsof failed: {done.stderr}" unless done.status.ok
+  var mapped: List[Str] = []
+  var text = false
+  for line in done.stdout.lines() {
+    if line == "ftxt" { text = true; continue }
+    if line.starts_with("f") { text = false; continue }
+    if text and line.starts_with("n") { mapped += [line[1..]] }
+  }
+  Ok(mapped)
+}
+
+# The Darwin exec chain: the monitor's executable is the sandbox-bound,
+# ad-hoc signed runtime copy, its program is /subject/src/main.xsh, and no
+# other program is mapped outside macOS's own system code.
+proc provenance_chain(kit: guest.Kit) -> Result[Str, Error] {
+  guest.prepare_arm64(kit, [probe.say("waiting"), arm.uart_read(ms: 20000)])
+  let running = guest.start(kit, guest.Machine())?
+  defer session.close(running)?
+  fail "the guest did not start" unless session.printed(running, "waiting")?
+  let pid = session.monitor(running)?
+  let runtime = fp"{kit.subject.binds[0]}"
+  let source = fp"{kit.subject.binds[2]}"
+  var exe = ""
+  var argv = ""
+  for entry in process.list()? {
+    if entry.pid == pid { exe = entry.argv0; argv = entry.argv }
+  }
+  let words = [word for word in argv.split(" ") if word != ""]
+  let main = f"{source.display()}/main.xsh"
+  let program = if words.len() > 1 { if words[1] == main { "/subject/src/main.xsh" } else { words[1] } } else { "" }
+  let mapped = provenance_mapped(pid)?
+  let digest = hash.sha256(runtime)?.hex()
+  let runs = exe != "" and hash.sha256(fp"{exe}")?.hex() == digest
+  var others: List[Str] = []
+  for path in mapped {
+    if system_code(path) or path == exe { continue }
+    # Guest RAM and other data files the monitor mapped are not code.
+    let mode = match fs.stat(fp"{path}", follow_symlinks: true) {
+      Ok(info) => info.mode
+      Err(_) => 0
+    }
+    if mode.bit_and(0o111) == 0 { continue }
+    if (hash.sha256(fp"{path}")?.hex() ?? "") != digest { others += [path] }
+  }
+  Ok([
+    f"runs the pinned runtime {runs}", f"program {program}", f"other code {others.join(" ")}",
+  ].join("\n"))
+}
+
+# The Darwin runtime binary: the ad-hoc signed Mach-O copy of the pinned
+# unsigned release, linked against the platform libraries, with no Crabc libc
+# markers and no ELF program headers.
+proc provenance_sysroot(kit: guest.Kit) -> Result[Str, Error] {
+  let home = process.script_path()?.resolve()?.parent()
+  let pin = evidence.pin(home)?
+  let binary = fp"{kit.subject.binds[0]}"
+  let data = binary.read_bytes()?
+  let magic = bytes.unpack_le(data, 4)?
+  let cpu = bytes.unpack_le(data, 4, offset: 4)?
+  let filetype = bytes.unpack_le(data, 4, offset: 12)?
+  let commands = bytes.unpack_le(data, 4, offset: 16)?
+  let flags = bytes.unpack_le(data, 4, offset: 24)?
+  var dylibs: List[Str] = []
+  var at = 32
+  for _ in range(commands) {
+    let cmd = bytes.unpack_le(data, 4, offset: at)?
+    let size = bytes.unpack_le(data, 4, offset: at + 4)?
+    fail "truncated Mach-O load command" if size < 8 or at + size > data.len()
+    if cmd == 12 {
+      let name = at + bytes.unpack_le(data, 4, offset: at + 8)?
+      let part = data[name..at + size]
+      dylibs += [part[..(part.find(b"\x00") ?? part.len())].decode_lossy()]
+    }
+    at += size
+  }
+  let ent_argv: List[Str] = ["/usr/bin/codesign", "-d", "--entitlements", ":-", binary.display()]
+  let entitled = run.capture --text --timeout=60s @ent_argv
+  let keys = entitled.stdout.split("<key>").len() - 1
+  let hypervisor = entitled.status.ok and "com.apple.security.hypervisor" in entitled.stdout
+  let sig_argv: List[Str] = ["/usr/bin/codesign", "-dvvv", binary.display()]
+  let signature = run.capture --text --timeout=60s @sig_argv
+  let details = f"{signature.stdout}{signature.stderr}"
+  let adhoc = signature.status.ok and "Signature=adhoc" in details and "flags=0x2(adhoc)" in details
+  let markers = data.find(b"crabc-core/src/resolver.rs") != null and data.find(b"crabc-core/src/vdso.rs") != null
+  let musl = data.find(b"musl libc") != null
+  Ok([
+    f"runtime pinned {hash.sha256(binary)?.hex() == evidence.derived(home)?}",
+    f"source revision embedded {data.find(bytes.from_text(pin.commit)) != null}",
+    f"mach-o arm64 executable {magic == 4277009103 and cpu == 16777228 and filetype == 2}",
+    f"pie {flags.bit_and(2097152) != 0}",
+    f"codesign adhoc {adhoc}",
+    f"hypervisor entitlement {hypervisor}",
+    f"entitlement keys {keys}",
+    f"crabc libc marker {markers} and musl marker absent {!musl}",
+    f"elf program headers absent {data[..4] != b"\x7fELF"}",
+    f"dynamic libraries {dylibs.len()} {dylibs.join(" ")}",
+  ].join("\n"))
+}
+
 proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
   fail "only the source tree of a candidate can be examined" unless "/subject/src" in kit.subject.binds
   match name {
@@ -770,6 +884,8 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
       let entitled = signed.status.ok and signed.stdout.find("com.apple.security.hypervisor") != null
       Ok([f"the pinned runtime {hash.sha256(binary)?.hex() == evidence.derived(home)?}", f"hypervisor entitlement {entitled}"].join("\n"))
     }
+    "exec-chain" => provenance_chain(kit)
+    "sysroot" => provenance_sysroot(kit)
     else => { fail f"no arm64 case PROVENANCE/{name}" }
   }
 }
