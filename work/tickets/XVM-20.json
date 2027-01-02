@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-20"
+  },
+  "title": "Later: qualify a minimal XSH-oriented unikernel guest",
+  "priority": "P2",
+  "state": "open",
+  "problem": "An XSH-oriented minimal-device guest has not been scoped or qualified.",
+  "recommendation": "Define and freeze the guest contract separately from any host virtualization claim.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen guest tests prove the minimal device surface and native XSH behavior."
+  ],
+  "scope": [
+    "conformance",
+    "docs/architecture.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-14"
+    }
+  ]
+}

@@ -4,7 +4,8 @@ XSH-native microVM monitor in development for Laputa and the fleet. Start with a
 
 XV1 is open for independently reviewed Linux x86 and provisional host-independent work. [Buildlib tasks](bootstrap/README.md) run trusted single-page KVM and HVF probes and a Firecracker reference check. The monitor boots Linux and Asterinas on x86 KVM with a runtime from an unreleased XSH branch. The monitor, isolation and autonomous campaign remain unqualified. Do not use for untrusted guests.
 
-- [Campaigns and execution handoff](docs/roadmap.md)
+- [Open work and dependencies](work/tickets/)
+- [Campaign design and procedures](docs/roadmap.md)
 - [How lanes work, for agents and the coordinator](docs/lanes.md)
 - [Architecture and pinned references](docs/architecture.md)
 - [Parity contract](docs/parity.md)

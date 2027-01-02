@@ -1,0 +1,31 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-16"
+  },
+  "title": "XV4.3: qualify an Asterinas host backend",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No approved host profile or demonstrated host ABI establishes Asterinas host support.",
+  "recommendation": "Wait for an actual ABI and owner-approved host profile, then qualify native isolation and functional cases.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run abi-probe passes on the authorized Asterinas host.",
+    "Frozen host functional and isolation cases pass with independent review and owner checkpoint."
+  ],
+  "scope": [
+    "src/host/asterinas",
+    "tests/host/asterinas",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-15"
+    }
+  ],
+  "decision_ids": [
+    "XVM-16/host-profile"
+  ]
+}

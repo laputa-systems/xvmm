@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-4"
+  },
+  "title": "XV1.14: qualify the sealed runtime and provenance",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The sealed Forge runtime pair, both architecture qualifications and joint guest proof remain outstanding despite the x86 unit landing.",
+  "recommendation": "Keep existing pins until reviewed provenance and a separate evaluator epoch qualify the sealed runtime.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/lanes.xsh status retains the qualification IDs.",
+    "Verified runtime and sysroot provenance, both architectures and joint guest qualification are independently reviewed."
+  ],
+  "scope": [
+    "native/runtime",
+    "conformance",
+    "docs/architecture.md"
+  ]
+}

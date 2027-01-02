@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-15"
+  },
+  "title": "XV4.2: probe Asterinas host virtualization",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Asterinas guest compatibility does not establish a host virtualization ABI.",
+  "recommendation": "Probe the actual authorized host and record capability and run/exit evidence, or a named blocked result.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run abi-probe passes on the authorized Asterinas host or records a named blocked result.",
+    "An executable capability, CPU, memory and run/exit witness identifies the real host ABI."
+  ],
+  "scope": [
+    "src/host/asterinas",
+    "native/abi",
+    "tests/host"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-14"
+    }
+  ]
+}

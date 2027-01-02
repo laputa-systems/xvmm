@@ -1,0 +1,29 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-12"
+  },
+  "title": "XV3.2: qualify performance experiments",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Performance candidates have no frozen objective or qualified experimental evidence.",
+  "recommendation": "Only after the baseline, test candidates against unchanged correctness and security and retain rejects.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains correctness controls.",
+    "Frozen experiment checks demonstrate gains outside measured noise without correctness or security regressions."
+  ],
+  "scope": [
+    "src",
+    "native",
+    "conformance",
+    "dev"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-11"
+    }
+  ]
+}

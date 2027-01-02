@@ -1,0 +1,43 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-5"
+  },
+  "title": "XV1.17: close the native correctness and security gate",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Full all-profile native parity, independent security review and the owner checkpoint are not yet established.",
+  "recommendation": "Qualify the frozen corpus on every required host, retain IDs and seek the owner checkpoint; do not authorize performance or rollout early.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/lanes.xsh status shows all 640 required IDs native on applicable hosts, including U on all three.",
+    "bootstrap/buildlib-tasks dev/tasks.xsh run preflight passes with independently reviewed security evidence and the owner checkpoint."
+  ],
+  "scope": [
+    "conformance",
+    "dev",
+    "docs/parity.md"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-1"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-2"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-3"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-4"
+    }
+  ],
+  "decision_ids": [
+    "XVM-5/xv1-checkpoint"
+  ]
+}

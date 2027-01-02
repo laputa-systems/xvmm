@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-19"
+  },
+  "title": "Later: qualify a native VM SDK and controlled networking",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The proposed native XSH VM SDK and optional controlled networking are not qualified.",
+  "recommendation": "Specify bounded interfaces and independently qualify them without weakening the security contract.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run check passes and retains the controller controls.",
+    "Frozen SDK and network-policy cases establish behavior and isolation."
+  ],
+  "scope": [
+    "src",
+    "tests",
+    "conformance"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-5"
+    }
+  ]
+}

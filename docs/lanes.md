@@ -1,6 +1,6 @@
 # Working in a lane
 
-For the agent that owns one unit of [the plan](../conformance/plan.json). The coordinator's commands are at the end.
+For the agent that owns a [ticket](../work/tickets/). The frozen [conformance plan](../conformance/plan.json) binds cases and evaluator safeguards, not the open-work queue. The coordinator's commands are at the end.
 
 ## The loop
 
@@ -127,7 +127,7 @@ bootstrap/buildlib-tasks dev/lanes.xsh land api
 bootstrap/buildlib-tasks dev/lanes.xsh publish
 ```
 
-- `ready` means the dependencies count. Check [Status](roadmap.md#status) for parked units, ownership and the authorized milestone before claiming anything. Use the coordinator's current instructions even when a restored clone carries older ones. For XV1 claim one eligible unit at a time in roadmap order.
+- `ready` is the controller's frozen-case dependency result, not dispatch authority. Select work from [tickets](../work/tickets/) and check their holds, the controller claims and the authorized milestone before claiming. Use the coordinator's current instructions even when a restored clone carries older ones. For XV1 claim one eligible unit at a time.
 - `grade` replays all 640 IDs in one to four minutes. Land one lane at a time; the others are rebased and claimed again by their next command.
 - Give a fresh reviewer the output of `review UNIT`, a checkout at that head, the diff from the named base and [the questions below](#reviewing-a-lane). Ask a stronger reviewer about `confinement`, `snapshot` and `integration` as well. Judge every finding yourself and have the writer fix confirmed defects. Approve only after the reviewer returns the exact header and a report with no important findings open. Every rebase or edit requires a fresh review.
 - Land part of a unit when it gains cases. The unit stays open for the next claim after a new `claim`.

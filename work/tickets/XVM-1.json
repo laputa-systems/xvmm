@@ -1,0 +1,26 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-1"
+  },
+  "title": "XV0.2 / XV1.15: qualify Linux arm64 KVM",
+  "priority": "P2",
+  "state": "open",
+  "problem": "No Linux arm64 KVM host has graded the 187 required cases or supplied its ABI witness.",
+  "recommendation": "Run the trusted ABI witness and freeze and qualify every L-ARM case on an authorized Linux arm64 host.",
+  "done_when": [
+    "bootstrap/buildlib-tasks dev/tasks.xsh run abi-probe passes on authorized Linux arm64 KVM.",
+    "bootstrap/buildlib-tasks dev/lanes.xsh status shows every required arm64-kvm case native without losing prior IDs."
+  ],
+  "scope": [
+    "src/boot/arm64",
+    "src/platform/arm64",
+    "tests/host",
+    "conformance"
+  ],
+  "capabilities": [
+    "linux-arm64-kvm-host"
+  ]
+}
