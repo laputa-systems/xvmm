@@ -274,9 +274,24 @@ export proc monitor(session: Session) -> Result[Int, Error] {
   Ok(pid)
 }
 
-## What the open descriptors of the monitor refer to.
+## What the open descriptors of the monitor refer to. On Apple Silicon there
+## is no /proc: lsof names the files each numeric descriptor refers to.
 export proc descriptors(session: Session) -> Result[List[Str], Error] {
   let process = monitor(session)?
+  if evidence.host()? == "darwin-arm64" {
+    let argv: List[Str] = ["/usr/sbin/lsof", "-p", f"{process}", "-Fn"]
+    let done = run.capture --text --timeout=30s @argv
+    var names: List[Str] = []
+    var numeric = false
+    for line in done.stdout.lines() {
+      if line.starts_with("f") {
+        numeric = match line[1..].parse_int() { Ok(_) => true; Err(_) => false }
+      } else if numeric and line.starts_with("n/") {
+        names += [line[1..]]
+      }
+    }
+    return Ok(names)
+  }
   Ok([entry.path.readlink()?.display() for entry in fs.children(fp"/proc/{process}/fd")?])
 }
 

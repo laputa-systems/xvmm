@@ -8,8 +8,5 @@
   "M-ARM:VSOCK/snapshot-disconnect": "the arm64 monitor has no snapshot support yet",
   "M-ARM:SNAP/": "no M-ARM case script yet",
   "M-ARM:PROVENANCE/exec-chain": "the exec-chain case reads /proc maps, which Linux only has",
-  "M-ARM:PROVENANCE/sysroot": "the sysroot case inspects the ELF runtime binary; the darwin runtime is Mach-O",
-  "M-ARM:SEC/fd": "the macOS harness has no descriptor probe yet (lsof names and a descriptor opened before spawn)",
-  "M-ARM:SEC/quotas": "the macOS launcher sets no resource limit yet (needs an RLIMIT_NOFILE prefix and the rlimit observation helper)",
-  "M-ARM:SEC/network": "the socket-denial probe needs a script run under the Seatbelt profile with and without the grant"
+  "M-ARM:PROVENANCE/sysroot": "the sysroot case inspects the ELF runtime binary; the darwin runtime is Mach-O"
 }

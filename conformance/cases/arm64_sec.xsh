@@ -252,6 +252,99 @@ proc filesystem(kit: guest.Kit) -> Result[Str, Error] {
   ].join("\n"))
 }
 
+pure distinct(values: List[Str]) -> Str {
+  let sorted = values |> sort |> collect
+  [sorted[index] for index in range(sorted.len()) if index == 0 or sorted[index] != sorted[index - 1]].join(" ")
+}
+
+# The names of the monitor's descriptors that point at a path: each path's
+# base name, wherever it is, so a descriptor to a file outside the case
+# directory (an inherited one that should have been closed) shows up too.
+# Sockets without a path and the text mappings lsof lists are not numeric
+# descriptors and are dropped by session.descriptors.
+proc held(running: session.Session) -> Result[Str] {
+  var names: List[Str] = []
+  for path in session.descriptors(running)? {
+    if path.starts_with("/") { names += [path.split("/")[-1]] }
+  }
+  Ok(distinct(names))
+}
+
+# The monitor keeps only its own descriptors: a descriptor the harness leaves
+# open at spawn is closed at startup, so while running the monitor holds its
+# console, errors, input, the API and vsock sockets and the disk backing, and
+# never the inherited file.
+proc descriptors_case(kit: guest.Kit) -> Result[Str, Error] {
+  guest.prepare_arm64(kit, waiting())
+  (kit.dir / "disk").write(guest.nonce(length: 32768)?)
+  let prefix = ["sh", "-c", "exec 7</etc/hosts; exec \"$@\"", "sh"]
+  let running = session.open(kit.subject, kit.dir, guest.logged(["--api-sock", "api.sock"]), prefix:)?
+  let machine = guest.Machine(disks: [guest.Disk()], vsock: true)
+  let lines = session.play(running, [@guest.configure(machine)?, session.start(), session.Await("waiting")])?
+  let names = held(running)?
+  let inherited = "hosts" in names.split(" ")
+  let ended = guest.perform(running, [session.Type("x")])?
+  Ok([@lines, f"held {names}", f"inherited {inherited}", ended].join("\n"))
+}
+
+# A launcher bound on open files: the prefix sets the open-file limit to 64
+# and leaves the value it applied in the case directory (limit.txt); the case
+# reports it, counts the monitor's descriptors while 100 API clients are
+# queued (`bounded` compares that count with the recorded limit), and asks
+# the API again after the clients close.
+proc quotas(kit: guest.Kit) -> Result[Str, Error] {
+  guest.prepare_arm64(kit, waiting())
+  let prefix = ["sh", "-c", "ulimit -n 64; ulimit -n > limit.txt; exec \"$@\"", "sh"]
+  let running = session.open(kit.subject, kit.dir, guest.logged(["--api-sock", "api.sock"]), prefix:)?
+  let lines = session.play(running, [@guest.configure(guest.Machine())?, session.start(), session.Await("waiting")])?
+  var idle: List[Int] = []
+  for _ in range(100) { if let Ok(fd) = unix.connect_stream(kit.dir / "api.sock", 1s) { idle += [fd] } }
+  let limit_text = match (kit.dir / "limit.txt").read_text() { Ok(text) => text.trim(), Err(_) => "missing" }
+  let limit = limit_text.parse_int() ?? 0
+  let count = session.descriptors(running)?.len() ?? 0
+  for fd in idle { unix.close_fd(fd)? }
+  let bounded = limit > 0 and count <= limit
+  let answered = session.play(running, [session.get("/")])?
+  let ended = guest.perform(running, [session.Type("x")])?
+  Ok([@lines, f"limit {limit_text}", f"bounded {bounded}", @answered, ended].join("\n"))
+}
+
+const NETWORK_PROBE = """match net.request({method: "GET", url: "http://127.0.0.1:1/", timeout: 2s, fail_status: false}) {
+  Ok(_) => { print "connect ok" }
+  Err(e) => { print f"connect {e.message}" }
+}
+match net.listen("127.0.0.1", 0) {
+  Ok(_) => { print "listen ok" }
+  Err(e) => { print f"listen {e.message}" }
+}
+let fd = unix.listen_stream(p"u.sock")?
+unix.close_fd(fd)?
+print "unix ok"
+"""
+
+# Without a network grant the Seatbelt profile denies IP sockets outright:
+# the runtime's own net.request and net.listen fail with EPERM (os error 1)
+# while a Unix socket in the case directory still works; with a grant they
+# are not denied (the closed port answers ECONNREFUSED).
+proc network_probe(kit: guest.Kit) -> Result[Str, Error] {
+  let script = kit.dir / "probe.xsh"
+  script.write(NETWORK_PROBE)
+  let subject = session.Subject(name: "probe", program: ["/runtime", script.display()], binds: [kit.subject.binds[0], "/runtime", kit.subject.binds[2], "/subject/src"])
+  var lines: List[Str] = []
+  for net in [false, true] {
+    (kit.dir / "u.sock").remove(missing_ok: true)
+    let running = session.open(subject, kit.dir, [], {kvm: true, network: net})?
+    let status = session.finished(running, 15000)?
+    let shown = session.console(running)?
+    session.close(running)?
+    let connect_denied = "connect Operation not permitted" in shown
+    let listen_denied = "listen net.listen: Operation not permitted" in shown
+    let unix_ok = "unix ok" in shown
+    lines += [f"grant {net}: connect denied {connect_denied}, listen denied {listen_denied}, unix ok {unix_ok}, exit {status ?? -1}"]
+  }
+  Ok(lines.join("\n"))
+}
+
 ## Plays a case of the macOS confinement contract.
 export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
   match name {
@@ -265,6 +358,9 @@ export proc play(name: Str, kit: guest.Kit) -> Result[Str, Error] {
     "reap" => reap(kit)
     "malformed" => malformed(kit)
     "filesystem" => filesystem(kit)
+    "fd" => descriptors_case(kit)
+    "quotas" => quotas(kit)
+    "network" => network_probe(kit)
     else => fail f"no arm64 case SEC/{name}"
   }
 }

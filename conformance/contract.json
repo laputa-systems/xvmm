@@ -3281,5 +3281,38 @@
   "kernel directory/kernel: refused",
   "near refused",
   "outside kept true"
+ ],
+ "M-ARM:SEC/fd": [
+  "PUT /machine-config: 204",
+  "PUT /boot-source: 204",
+  "PUT /drives/disk: 204",
+  "PUT /vsock: 204",
+  "PUT /actions: 204",
+  "await waiting: ok",
+  "held api.sock console disk errors input v.sock",
+  "inherited false",
+  "probe",
+  "waiting",
+  "1=78",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:SEC/quotas": [
+  "PUT /machine-config: 204",
+  "PUT /boot-source: 204",
+  "PUT /actions: 204",
+  "await waiting: ok",
+  "limit 64",
+  "bounded true",
+  "GET /: 200 {app_name=<identity> id=\"anonymous-instance\" state=\"Running\" vmm_version=<identity>}",
+  "probe",
+  "waiting",
+  "1=78",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:SEC/network": [
+  "grant false: connect denied true, listen denied true, unix ok true, exit 0",
+  "grant true: connect denied false, listen denied false, unix ok true, exit 0"
  ]
 }
