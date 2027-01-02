@@ -128,6 +128,67 @@ The controller rejected its first full grade on `L-X86:CFG/id`. The shared runne
 - Require pinned Laputa harness coverage for each Asterinas consumer ID. Keep all six blocked until that coverage exists and can be frozen in a reviewed epoch.
 - One Laputa test may support multiple IDs only with distinct observable evidence for each. Check restore and isolation separately before crediting both. If the harness cannot distinguish them, block the unsupported claim and fix the mapping in a reviewed epoch.
 
+
+### CTRS consumer dogfooding (2027-01-01)
+
+Owner direction: XVMM is the fleet's strategic owned microVM substrate, with
+Firecracker parity as the initial correctness milestone and Smolvm/libkrun as
+independent references for later consumer-driven machine functionality. CTRS
+is the first container-engine consumer; usr disposable workers are the next
+named consumer. Do not build a second container engine, daemon, scheduler,
+registry or VM management layer in XVMM. Keep XSH-native VMM ownership and
+the shared Buildlib supervision contract.
+
+The [CTRS trial record](https://github.com/joshuarli/ctrs/blob/2db2ca8b8eb515a7d91d8730d5660b3ed393bc05/docs/evidence/xvmm-guest.md)
+reports actual ctrs-init Hello/ping/shutdown and stock Docker pull/run/cache
+reuse on Threadripper x86-64 KVM (PCI) and Apple Silicon HVF using XVMM
+`dead7be7e630820ab3add6d8c154526e9a8b0ed2`. Two sequential stopped-disk
+APFS branches compiled usr's su-exec offline and wrote independent cache
+values. These are trusted disposable diagnostic witnesses, not accepted
+XV1 IDs, security evidence, concurrent-worker evidence, memory checkpoints,
+or production qualification. The disk was unjournaled, the fixture kernel
+was not the production CTRS kernel, and x86 needed an opt-in reset
+workaround. CTRS's [staged-workspace work](https://github.com/joshuarli/ctrs/blob/2db2ca8b8eb515a7d91d8730d5660b3ed393bc05/docs/roadmap.md#staged-workspaces-and-xvmm-2027-01-01)
+is independently owned there; normal Docker binds and VZ remain unchanged.
+
+**P1 consumer witness, alongside XV1:** Reproduce with pinned CTRS, XVMM,
+runtime, kernel, guest artifacts and image identities on admitted private
+KVM/HVF instances. Use a journaled guest disk with a qualified CTRS kernel,
+correct capacity accounting for sparse disks, the existing CTRS protocol
+over vsock, and ordinary clean power-off on x86 without relying on reset as
+a durability guarantee. Prove restart, interrupted shutdown, parent death,
+device/stream cleanup and independent persistent data; test failure and
+resource limits. File producer defects against the existing XV1 boot, block,
+vsock, lifecycle or security unit that owns the cause; CTRS owns its guest
+kernel/configuration, archive/staging semantics, engine protocol and client
+fixtures. Keep the controller's admitted 640 IDs, frozen evaluator, signed
+review, preflight and current sequence intact. Consumer trials may guide
+eligible fixes; adding scored consumer IDs requires a separately reviewed
+epoch, and a consumer pass cannot substitute for a required profile or
+release gate. No performance campaign opens.
+
+**P2 trusted worker witness:** after the disposable CTRS recovery contract
+passes, reproduce a pinned real fleet build/test workload on independent
+prepared disk branches, including concurrent workers within admission
+limits, immutable base, separate caches, read-only staged inputs, explicit
+artifact publication, cancellation, cleanup, and denied network paths.
+Prefer stopped-disk cloning to live memory checkpoints until an actual
+consumer needs the latter. Coordinate with Buildlib's shared VM supervisor;
+derive backend/lifecycle interfaces from working consumers, not speculative
+abstraction. Reuse XV2.1–4 for later checkpoint, branch, guest command and
+image work only after their existing XV1 prerequisites. No portable
+checkpoint/live migration/S3/GUI work without a named consumer and approved
+scope.
+
+**Promotion boundary:** experimental, trusted, credential-free private
+guests only. No default switch, production data, untrusted agents,
+relaxed seccomp/sandbox policy, or deployment. Native Linux CTRS and macOS
+VZ remain incumbents; existing Smolvm/libkrun holds and macOS qualification
+holds remain. Full required parity, independent isolation/security review,
+consumer correctness/recovery and explicit owner rollout approval precede
+production replacement. A missing Linux ARM64 host or incomplete HVF
+isolation remains a blocker, not a waived requirement.
+
 ## Charter
 
 - The product is an XSH-native microVM monitor, not an XSH wrapper around Firecracker, libkrun, QEMU or BloodVM. Those are independent references only. One unprivileged process per VM, no privileged daemon, no guest-facing host pointers, no general-purpose machine emulation. No hidden delegation in the admitted subject.
