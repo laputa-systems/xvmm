@@ -1,0 +1,26 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-24"
+  },
+  "title": "XV1: x86 ordinary ACPI power-off",
+  "priority": "P1",
+  "state": "open",
+  "problem": "An x86 Linux guest that calls reboot(LINUX_REBOOT_CMD_POWER_OFF) halts inside the guest while the monitor stays alive: the FADT has no PM1a control block or SMI command port and the DSDT defines no \\_S5 sleep object, so the only clean stop is the ctrs.xvmm_reset workaround (i8042 0xFE reset).",
+  "recommendation": "Describe a PIIX4-style PM block in the FADT and DSDT (PM1a_EVT_BLK 0x600, PM1a_CNT_BLK 0x604, PM_TMR_BLK 0x608, GPE0 at 0xafe0, \\_S5 sleep type), and in the board treat a write of SLP_EN with the \\_S5 type to PM1a_CNT_BLK as device.Shutdown so the monitor exits 0; add a host test for the FADT/DSDT bytes and a guest witness in the CTRS trial. Keep new conformance IDs out of the frozen 640 unless scope is re-frozen.",
+  "done_when": [
+    "A Linux x86 guest requesting ACPI power-off ends the monitor with exit 0 and no i8042 reset.",
+    "tests/host/acpi.xsh checks the PM fields and \\_S5; the CTRS trial witness t1 shows ordinary power-off on KVM."
+  ],
+  "scope": [
+    "src/boot/x86",
+    "src/lifecycle",
+    "tests/host",
+    "docs"
+  ],
+  "depends_on": [
+    "XVM-22"
+  ]
+}

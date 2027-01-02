@@ -132,7 +132,7 @@ The [CTRS trial record](https://github.com/joshuarli/ctrs/blob/2db2ca8b8eb515a7d
 - The disk had no journal, and the kernels were XVMM's fixtures, not the CTRS kernel.
 - It is not conformance, isolation, concurrency or production evidence, and accepts no XV1 ID.
 
-The work is in [XVM-22](../work/tickets/XVM-22.json), the CTRS guest beside XV1, and then [XVM-23](../work/tickets/XVM-23.json), the trusted worker. The pinned inputs and the P1 witness matrix are in [the CTRS guest qualification plan](ctrs-guest-qualification.md).
+The work is in [XVM-22](../work/tickets/XVM-22.json), the CTRS guest beside XV1, and then [XVM-23](../work/tickets/XVM-23.json), the trusted worker. Its XVMM prerequisites are [XVM-24](../work/tickets/XVM-24.json) (x86 ordinary ACPI power-off) and [XVM-25](../work/tickets/XVM-25.json) (monitor exits when its parent dies). The pinned inputs and the P1 witness matrix are in [the CTRS guest qualification plan](ctrs-guest-qualification.md).
 
 The 640-case evaluator, controller sequence and signed review do not change. A consumer pass replaces no required gate, and scoring consumer cases needs a reviewed epoch. Guests stay trusted, private and free of credentials. Native Linux CTRS and macOS VZ stay the defaults until parity, an isolation review, recovery evidence and the owner approve a change.
 

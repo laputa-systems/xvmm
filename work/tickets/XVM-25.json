@@ -1,0 +1,26 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xvmm",
+    "id": "XVM-25"
+  },
+  "title": "XV1: monitor exits when its parent dies",
+  "priority": "P1",
+  "state": "open",
+  "problem": "A monitor whose spawning parent (the CTRS daemon) is killed keeps running and holding the guest: the xvmm-trial spawn and src/main.xsh set no parent-death signal on Linux, and the macOS HVF loop polls only the API, vCPU, console and device descriptors.",
+  "recommendation": "Linux: call linux.set_parent_death_signal(SIGKILL) at startup when started by a parent that is not init (opt-in flag for cleanliness), keeping the XSH handoff race safe by re-checking the parent pid after the call. macOS: watch the parent with a kqueue EVFILT_PROC NOTE_EXIT or a parent-owned pipe whose EOF ends the monitor. Add a host test that kills the parent and requires the monitor, its vCPU threads and the API socket to be gone within 10 s.",
+  "done_when": [
+    "After kill -KILL of the parent daemon the monitor and its vCPU threads exit and release the API socket within 10 s on Linux KVM and Apple Silicon HVF.",
+    "A host test covers the parent-death case on both hosts."
+  ],
+  "scope": [
+    "src/main.xsh",
+    "src/lifecycle",
+    "src/platform/hvf",
+    "tests/host"
+  ],
+  "depends_on": [
+    "XVM-22"
+  ]
+}
