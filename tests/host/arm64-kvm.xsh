@@ -139,6 +139,28 @@ proc check_exits(ram: guest.Memory) -> Result[Unit, Error] {
   Ok(())
 }
 
+
+# The nested runner unpacks an EFI zboot kernel: "MZ" at 0, "zimg" at 4, the
+# payload offset at 8 and size at 12 (relative to the file), 8 reserved bytes
+# at 16, the compression name at 24; the gzip stream starts at the offset.
+tempdir boot {
+  let root = process.script_path()?.resolve()?.parent().parent().parent()
+  let image = bytes.concat([b"ARM\x64", bytes.from_ints([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])?])
+  let packed = compression.compress(image, .Gzip)?
+  let place = 64
+  var header = bytes.concat([b"MZzimg", bytes.pack_le(place, 4)?, bytes.pack_le(packed.len(), 4)?, bytes.zero(8)?, b"gzip", bytes.zero(4)?])
+  header = bytes.concat([header, bytes.zero(place - header.len())?])
+  let source = boot / "kernel.zboot"
+  let out = boot / "kernel.image"
+  source.write(bytes.concat([header, packed]))
+  let runtime = applet.current_exe()?
+  let script = (root / "dev/xvmm-nested.xsh").display()
+  let command = process.command_argv(runtime, [runtime.display(), script, "kernel", source.display(), out.display()], env: {XSH_MODULE_PATH: f"{root}/src:{root}", PATH: "/usr/bin:/bin"})
+  let done = process.capture(command)?
+  assert done.status.ok
+  assert out.read_bytes()? == image
+}
+
 tempdir dir {
   let ram = guest.allocate_ranges(dir, 4096, [guest.Range(start: 0, length: 4096, offset: 0)])?
   defer guest.release(ram)?

@@ -49,15 +49,16 @@ proc find(data: Bytes, magic: Bytes, limit: Int) -> Int? {
   null
 }
 
-# The EFI zboot header starts with "zimg" and holds, in 32-bit fields, the
-# header size, the image size, the compressed size and the payload offset.
+# The EFI zboot header is "MZ" at 0, "zimg" at 4, then the 32-bit payload
+# offset (relative to the start of the file) at 8, the payload size at 12, 8
+# reserved bytes at 16 and the compression string at 24 (zboot-header.S).
 proc extract(zboot: Bytes) -> Result[Bytes, Error] {
   guard let header = find(zboot, b"zimg", 65536) else {
     return Err(error.failure("no EFI zboot header: the kernel may already be a raw Image"))
   }
-  guard header + 20 <= zboot.len() else { return Err(error.failure("truncated EFI zboot header")) }
-  let compressed = bytes.unpack_le(zboot, 4, offset: header + 12)?
-  let offset = bytes.unpack_le(zboot, 4, offset: header + 16)?
+  guard header + 24 <= zboot.len() else { return Err(error.failure("truncated EFI zboot header")) }
+  let offset = bytes.unpack_le(zboot, 4, offset: header + 4)?
+  let compressed = bytes.unpack_le(zboot, 4, offset: header + 8)?
   guard compressed > 0 and offset > 0 and offset + compressed <= zboot.len() and gzip(zboot, offset) else {
     return Err(error.failure(f"the zboot payload at {offset} is not a gzip stream of {compressed} bytes"))
   }

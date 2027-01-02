@@ -35,8 +35,8 @@ kernel is loaded with `boot.arm64.image.load`.
 | File | Change |
 | --- | --- |
 | `src/host/kvm_arm64.xsh` | new: arm64 KVM ABI — capability numbers, GICv3 device and attribute numbers, ONE_REG register ids, the `kvm_vcpu_init`/`kvm_create_device` input bytes, the interface check and the run page exit decode |
-| `src/platform/arm64/kvm.xsh` | new: the monitor and board — VM and VGIC setup, vCPU init, run loop, MMIO and system-event handling, API routes copied from the M-ARM board minus snapshots |
-| `src/main.xsh` | select the board by host: Darwin runs `platform.hvf.arm64`, Linux `aarch64` runs `platform.arm64.kvm`, other Linux keeps `lifecycle/events.xsh` |
+| `src/platform/arm64/kvm.xsh` | new (design, to write once the XSH operations exist): the monitor and board — VM and VGIC setup, vCPU init, run loop, MMIO and system-event handling, API routes copied from the M-ARM board minus snapshots |
+| `src/main.xsh` | (to change) select the board by host: Darwin runs `platform.hvf.arm64`, Linux `aarch64` runs `platform.arm64.kvm`, other Linux keeps `lifecycle/events.xsh` |
 | `tests/host/arm64-kvm.xsh` | new: pure checks of the ids, encoders and exit decode (present); a live smoke test on a Linux arm64 host with `/dev/kvm` (M5) |
 | `docs/arm64-kvm.md` | this note |
 
@@ -64,7 +64,9 @@ Existing and sufficient unchanged:
   `linux.kvm_take_exit`, `linux.kvm_stop` (`KVM_RUN` 0xae80, `immediate_exit`
   at run page byte 1, `exit_reason` at offset 8 — the arm64 `struct kvm_run`
   differs only in the union payloads);
-- `KVM_IRQ_LINE` 0x4008ae61, 8-byte `kvm_irq_level` (SPI level injection);
+- `KVM_IRQ_LINE` 0x4008ae61, 8-byte `kvm_irq_level` (level injection; on arm64
+  the irq is AArch64-encoded: `KVM_ARM_IRQ_TYPE_SPI << KVM_ARM_IRQ_TYPE_SHIFT |
+  spi` = `0x01000000 | spi`, type shift 24);
 - `KVM_GET_MP_STATE`/`KVM_SET_MP_STATE` 0x8004ae98/0x4004ae99, 4 bytes;
   `KVM_GET_VCPU_EVENTS`/`KVM_SET_VCPU_EVENTS` 0x8040ae9f/0x4040aea0, 64 bytes;
   `KVM_GET_CLOCK`/`KVM_SET_CLOCK`, `KVM_SIGNAL_MSI`, `KVM_IRQFD`.
@@ -75,7 +77,8 @@ x86 structure sizes in their request numbers (arm64 `KVM_GET_REGS` is
 0x8360ae81 for the 864-byte `kvm_regs`, x86 is 0x8090ae81 for 144 bytes). The
 arm64 backend uses ONE_REG only and never issues them.
 
-Missing, to be added in XSH (another owner; no pin bump in this lane):
+Missing, to be added in XSH (another owner; no pin bump in this lane; filed as
+XSH-798 and XSH-799 in laputa-systems/xsh PR #1986):
 
 Plain buffer requests — add the constant to `net_constants` and a shape to
 the guarded ioctl catalogue:
@@ -139,9 +142,11 @@ vCPU exit it takes the run page with `linux.kvm_take_exit` and decodes it with
 
 - `KVM_EXIT_MMIO` (6): `phys_addr` at 32, `data[8]` at 40, `len` at 48,
   `is_write` at 52. Addresses route to the ns16550a (writes to stdout, level
-  changes through `KVM_IRQ_LINE` with `irq = SPI_BASE + SERIAL_GSI` = 33), the
+  changes through `KVM_IRQ_LINE` with `irq = 0x01000000 | (SPI_BASE + SERIAL_GSI)`
+  = `0x01000000 | 33`), the
   PL031 (reads zero) and the virtio-mmio frames (`transport.read`/`write`,
-  line `irq = VIRTIO_GSI + SPI_BASE + device` = 34 + n). A read reply is
+  line `irq = 0x01000000 | (VIRTIO_GSI + SPI_BASE + device)` = `0x01000000 | (34 + n)`).
+  A read reply is
   written to run page offset 40 before the vCPU runs again.
 - `KVM_EXIT_SYSTEM_EVENT` (24): type 1 (SHUTDOWN) and type 2 (RESET) end the
   machine with status 0, matching the M-ARM board's PSCI SYSTEM_OFF and
