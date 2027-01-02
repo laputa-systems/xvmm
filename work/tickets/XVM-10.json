@@ -31,8 +31,5 @@
       "repo": "laputa-systems/xvmm",
       "id": "XVM-9"
     }
-  ],
-  "decision_ids": [
-    "XVM-10/xv2-checkpoint"
   ]
 }

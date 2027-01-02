@@ -24,8 +24,5 @@
       "repo": "laputa-systems/xvmm",
       "id": "XVM-15"
     }
-  ],
-  "decision_ids": [
-    "XVM-16/host-profile"
   ]
 }

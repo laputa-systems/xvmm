@@ -24,8 +24,5 @@
       "repo": "laputa-systems/xvmm",
       "id": "XVM-12"
     }
-  ],
-  "decision_ids": [
-    "XVM-13/release"
   ]
 }
