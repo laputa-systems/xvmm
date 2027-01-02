@@ -18,12 +18,13 @@ const COM1_AML = b"\x5b\x82\x43\x04\x2e\x5f\x53\x42\x5f\x43\x4f\x4d\x31\x08\x5f\
 const PS2_AML = b"\x5b\x82\x43\x04\x2e\x5f\x53\x42\x5f\x50\x53\x32\x5f\x08\x5f\x48\x49\x44\x0c\x41\xd0\x03\x03\x14\x09\x5f\x53\x54\x41\x00\xa4\x0a\x0f\x08\x5f\x43\x52\x53\x11\x1e\x0a\x1b\x47\x01\x60\x00\x60\x00\x01\x01\x47\x01\x64\x00\x64\x00\x01\x01\x89\x06\x00\x03\x01\x01\x00\x00\x00\x79\x00"
 
 # Name (\_S5, Package (2) { 0, 0 }): the S5 sleep type the guest writes to
-# sleep_control, paired with SLP_EN, to power off (ACPI 6.5 section 5.2.9).
+# sleep_control, paired with SLP_EN, to power off (ACPI 6.5 section 7.4.2.6).
 const S5_AML = b"\x08\x5f\x53\x35\x5f\x12\x04\x02\x00\x00"
 
-# A SystemIO Generic Address Structure for a 16-bit register at port.
+# A SystemIO Generic Address Structure for an 8-bit register at port; the
+# sleep registers are one byte wide (ACPI 6.5 section 4.8.3.7, table 5.9).
 pure sleep_address(port: Int) -> Result[Bytes, Error] {
-  Ok(bytes.concat([bytes.from_ints([1, 16, 0, 2])?, bytes.pack_le(port, 8)?]))
+  Ok(bytes.concat([bytes.from_ints([1, 8, 0, 1])?, bytes.pack_le(port, 8)?]))
 }
 
 # AML encoders for the PCI host bridge \_SB_.PC00 that Linux enumerates PCI

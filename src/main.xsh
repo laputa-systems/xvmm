@@ -130,8 +130,9 @@ proc close_inherited() -> Result[Unit, Error] {
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
 # On Linux the parent-death signal ends the monitor with its parent, so a
-# killed supervisor cannot leave a guest running. The second check closes the
-# race where the parent died before the signal was armed.
+# killed supervisor cannot leave a guest running. The second check rejects a
+# parent that died before the signal was armed unless it was already gone at
+# the first read, which no in-process call can detect.
 proc guard_parent() -> Result[Unit, Error] {
   let parent = process.parent_pid()?
   linux.set_parent_death_signal(9)?

@@ -120,9 +120,9 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
       values += [step.value]
     } else if port in [layout.KEYBOARD_PORT, layout.KEYBOARD_PORT + 4] and access.width == 1 {
       values += [keyboard.read(current.keyboard, port - layout.KEYBOARD_PORT)?.value]
-    } else if port == layout.SLEEP_STATUS_PORT and access.width == 2 {
-      # ACPI_X_WAKE_STATUS: the wake status bit (ACPI 6.5 section 5.2.9).
-      values += [bytes.from_ints([128, 0])?]
+    } else if port == layout.SLEEP_STATUS_PORT and access.width == 1 {
+      # ACPI_X_WAKE_STATUS: the wake status bit (ACPI 6.5 section 4.8.3.7).
+      values += [bytes.from_ints([128])?]
     } else {
       let done = bus.read_port(current.bus, [slot.model for slot in current.slots], port, access.width)?
       current = {...current, bus: done.bus}
@@ -136,9 +136,9 @@ proc read_port(board: Board, vcpu: kvm.Vcpu, access: kvm.PortAccess) -> Result[T
 proc write_port(board: Board, access: kvm.PortAccess) -> Result[Turn] {
   if let done = bus.write_port(board.bus, board.vm, access.port, access.data)? { return after_write(board, done) }
   # The ACPI sleep control register: SLP_EN (bit 5) with the S5 sleep type
-  # (bits 2 to 4) powers the machine off (ACPI 6.5 section 5.2.9).
-  if access.port == layout.SLEEP_CONTROL_PORT and access.width == 2 and access.count == 1 {
-    let value = bytes.unpack_le(access.data, 2)?
+  # (bits 2 to 4) powers the machine off (ACPI 6.5 section 4.8.3.7).
+  if access.port == layout.SLEEP_CONTROL_PORT and access.width == 1 and access.count == 1 {
+    let value = bytes.unpack_le(access.data, 1)?
     if value / 32 % 2 == 1 and value / 4 % 8 == 0 { return Ok(Turn(board:, action: device.PowerOff)) }
     return Ok(same(board))
   }

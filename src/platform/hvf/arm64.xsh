@@ -671,6 +671,10 @@ proc configuration_text(path: Path) -> Result[Str, Error] {
 ## Runs the arm64 monitor for the parsed arguments and returns the exit status.
 ## PCI is an x86 board: --enable-pci refuses here instead of being ignored.
 export proc serve(options: arguments.Options) -> Result[Int, Error] {
+  # There is no parent-death signal on Apple Silicon: remember the parent
+  # before any startup work so a parent that dies during it is noticed, and
+  # poll a bounded time so the change is seen at all.
+  let parent = process.parent_pid()?
   if options.pci { return Err(errors.VmmError.Unsupported("PCI on Apple Silicon")) }
   if options.snapshots != null { return Err(errors.VmmError.Unsupported("snapshots on Apple Silicon")) }
   let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, log.threshold(options.level)?)?
@@ -695,9 +699,6 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
     let done = routes.completed(started.control, routes.Start, null)?
     current = {...started, control: done.control}
   }
-  # There is no parent-death signal on Apple Silicon: poll a bounded time so a
-  # monitor whose parent died notices the new parent and ends.
-  let parent = process.parent_pid()?
   while true {
     if process.parent_pid()? != parent { return Ok(FAILED) }
     if current.control.phase == routes.Running {

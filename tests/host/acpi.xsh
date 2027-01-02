@@ -25,7 +25,7 @@ pure sleep_registers(fadt: Bytes) -> Bool {
   for pair in [[244, layout.SLEEP_CONTROL_PORT], [256, layout.SLEEP_STATUS_PORT]] {
     let at = pair[0]
     let port = pair[1]
-    checked = checked and fadt[at..at + 4] == b"\x01\x10\x00\x02" and bytes.unpack_le(fadt, 8, offset: at + 4)? == port
+    checked = checked and fadt[at..at + 4] == b"\x01\x08\x00\x01" and bytes.unpack_le(fadt, 8, offset: at + 4)? == port
   }
   checked
 }
