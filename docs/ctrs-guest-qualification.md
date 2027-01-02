@@ -1,5 +1,7 @@
 # XVM-22 inputs plan: qualify the CTRS guest on KVM and HVF
 
+**Parked (owner decision, 2027-01-02)**: XVM-22 waits on CTRS for two guest kernels — an x86_64 kernel at the pinned revision, and an arm64 kernel with `VIRTIO_MMIO` and `SERIAL_8250` (what Apple Silicon HVF exposes). Do not substitute XVMM's fixture kernels. Retry when both exist.
+
 The inputs plan for [XVM-22](../work/tickets/XVM-22.json), written 2027-01-02 from a read-only investigation. All facts below were checked in git objects
 (`git -C`, `git show`) and local caches unless marked inferred.
 

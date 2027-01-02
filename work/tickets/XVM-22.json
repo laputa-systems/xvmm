@@ -1,23 +1,36 @@
 {
-  "kind": "ticket",
-  "version": 2,
-  "ref": {
-    "repo": "laputa-systems/xvmm",
-    "id": "XVM-22"
-  },
-  "title": "Qualify the CTRS guest on KVM and HVF",
-  "priority": "P1",
-  "state": "open",
-  "problem": "CTRS ran containers through XVMM in a trial, but with a forced stop on KVM, a disk without a journal and fixture kernels.",
-  "recommendation": "Use pinned inputs on admitted private KVM and HVF hosts, a journaled disk and a qualified CTRS kernel. CTRS owns its kernel, guest protocol and staged workspaces. Send a defect found here to the XV1 unit that owns its cause.",
+  "capabilities": [
+    "ctrs-x86_64-guest-kernel",
+    "ctrs-arm64-guest-kernel-virtio-mmio-serial"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-24"
+    },
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-25"
+    }
+  ],
   "done_when": [
     "On each host the trial shows ordinary power-off, restart, interrupted shutdown, parent death and correct capacity on a sparse disk.",
     "The CTRS trial record names the exact XVMM and CTRS revisions, the kernel and the commands."
   ],
+  "kind": "ticket",
+  "priority": "P1",
+  "problem": "CTRS ran containers through XVMM in a trial, but with a forced stop on KVM (XVMM had no x86 ACPI power-off; now XVM-24), a disk without a journal and fixture kernels. Two CTRS kernel gaps block the trial: at 540eeb26 CTRS has no x86_64 guest kernel config/build, and its arm64 kernel lacks VIRTIO_MMIO and SERIAL_8250 which HVF needs. Inputs and witnesses are pinned in docs/ctrs-guest-qualification.md; the journaled disk and image digest are in ~/.cache/xvmm/ctrs-xvm22 on sentry.",
+  "recommendation": "Parked by owner decision 2027-01-02: retry when CTRS has an x86_64 guest kernel at the pinned revision and an arm64 guest kernel with VIRTIO_MMIO and SERIAL_8250 (what Apple Silicon HVF exposes). Do not substitute XVMM's fixture kernels. Then use pinned inputs on admitted private KVM and HVF hosts, a journaled disk and a qualified CTRS kernel. CTRS owns its kernel, guest protocol and staged workspaces. Send a defect found here to the XV1 unit that owns its cause.",
+  "ref": {
+    "id": "XVM-22",
+    "repo": "laputa-systems/xvmm"
+  },
   "scope": [
     "docs",
     "src",
     "tests"
   ],
-  "depends_on": []
+  "state": "open",
+  "title": "Qualify the CTRS guest on KVM and HVF",
+  "version": 2
 }
