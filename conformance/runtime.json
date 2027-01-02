@@ -1,10 +1,10 @@
 {
-  "commit": "9dd90cb10f2abd04420fc06fe99a5418b279f99a",
-  "sha256": "e5aba37fe0a5d0673f47422f4be63c1d586c615d1b9896cdec93ffca3526fc69",
+  "commit": "07c42cdadc5a6ecb4aacf157fa3355d5ab8137fb",
+  "sha256": "f3a93bb7f20b83c7bbf1f38fee2abf1546237dfc807b329f457f4083777a7de6",
   "hosts": {
     "darwin-arm64": {
-      "commit": "9dd90cb10f2abd04420fc06fe99a5418b279f99a",
-      "sha256": "dd41deaf3cc7c417c21dbb52e6fa7e65fc60d71e249cab65d91d3234a45bee38"
+      "commit": "07c42cdadc5a6ecb4aacf157fa3355d5ab8137fb",
+      "sha256": "4b0022dda40070cdd3f9e253a4f4b6e3fb3fc6b3fce5810c64c8ef569f09108f"
     }
   }
 }
