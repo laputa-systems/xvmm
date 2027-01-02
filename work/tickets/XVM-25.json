@@ -21,6 +21,9 @@
     "tests/host"
   ],
   "depends_on": [
-    "XVM-22"
+    {
+      "repo": "laputa-systems/xvmm",
+      "id": "XVM-22"
+    }
   ]
 }
