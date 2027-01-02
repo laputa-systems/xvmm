@@ -55,6 +55,21 @@ const SIGNING = ["/usr/bin/codesign", "-s", "-", "--force", "--entitlements"]
 ## signed copy made at use when there is one.
 export type Monitor = {path: Str, derived: Str? = null}
 
+## The private cache directory where the ad-hoc signed copy of the Darwin
+## runtime is made at use. It is keyed by the unsigned pin digest and by the
+## entitlement and host class the signing inputs name.
+export proc signed_cache(home: Path) -> Result[Path, Error] {
+  let pin = pin(home)?
+  let key = hash.sha256(bytes.from_text(f"{host()?} {ENTITLEMENT}")).hex()[..8]
+  Ok(fp"{env.get("HOME")?}/.cache/xvmm/signed-{pin.sha256[..16]}-{key}")
+}
+
+## The digest of the signed copy the evaluator last made at use, recorded when
+## it signed. Derived evidence: never the pin.
+export proc derived(home: Path) -> Result[Str, Error] {
+  Ok((signed_cache(home)? / "xsh.sha256").read_text()?.trim())
+}
+
 ## The monitor binary of this host. On Linux it is the pinned runtime itself.
 ## XSH releases stay unsigned (owner decision); on Apple Silicon the pin is the
 ## unsigned aarch64-apple-darwin release asset digest and HVF refuses a VM
@@ -71,8 +86,7 @@ export proc monitor(home: Path) -> Result[Monitor, Error] {
   if host()? != "darwin-arm64" { return Ok(Monitor(path: binary.display())) }
   # A fresh copy is signed on every run: an existing cached copy is never
   # trusted, so its digest is always the copy that signed for this report.
-  let key = hash.sha256(bytes.from_text(f"{host()?} {ENTITLEMENT}")).hex()[..8]
-  let cache = fp"{env.get("HOME")?}/.cache/xvmm/signed-{pin.sha256[..16]}-{key}"
+  let cache = signed_cache(home)?
   let entitlement = cache / "entitlements.plist"
   let signed = cache / "xsh"
   cache.mkdir(parents: true)

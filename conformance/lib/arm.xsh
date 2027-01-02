@@ -43,6 +43,9 @@ export const SCTLR = 7
 export const CNTV_CTL = 8
 ## The CNTV_CVAL_EL0 register index for the probe.
 export const CNTV_CVAL = 9
+## The ID_AA64MMFR4_EL1 register index for the probe: its low field NV reports
+## nested virtualization support (FEAT_NV/FEAT_NV2), which no guest sees here.
+export const MMFR4 = 10
 
 ## Calls PSCI through HVC #0 and reports x0.
 export pure psci(function: Int, arg0 = 0, arg1 = 0) -> probe.Op {

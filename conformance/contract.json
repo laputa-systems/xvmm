@@ -1536,6 +1536,10 @@
   "accepted",
   "accepted"
  ],
+ "M-ARM:PROVENANCE/runtime": [
+  "the pinned runtime true",
+  "hypervisor entitlement true"
+ ],
  "M-ARM:CFG/config-file": [
   "await ready: ok",
   "GET /: 200 {app_name=<identity> id=\"anonymous-instance\" state=\"Running\" vmm_version=<identity>}",
@@ -3114,6 +3118,16 @@
   "key 0",
   "end",
   "exit 0"
+ ],
+ "M-ARM:API/refuse-nested": [
+  "probe",
+  "0=0",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:API/refuse-pci": [
+  "--enable-pci --api-sock one.sock: exit 152, output true",
+  "--enable-pci --no-api --config-file machine.json: exit 152, output true"
  ],
  "M-ARM:BOOT-ARM/hvf-linux": [
   "await xvmm init: ok",

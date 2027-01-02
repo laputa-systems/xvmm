@@ -970,7 +970,11 @@ op_sysread:
         b.ne    10f
         mrs     x1, cntv_cval_el0
         b       op_sysread_done
-10:     mov     x1, #0xffffffffffffffff
+10:     cmp     x27, #10
+        b.ne    11f
+        mrs     x1, id_aa64mmfr4_el1
+        b       op_sysread_done
+11:     mov     x1, #0xffffffffffffffff
 op_sysread_done:
         mov     x0, x22
         bl      value

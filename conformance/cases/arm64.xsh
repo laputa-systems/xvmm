@@ -54,12 +54,13 @@
 ##! refuse requires the refusal from the config file and the API.
 ##!
 ##! The PROVENANCE cases frozen here (candidate, wrong, missing, hung,
-##! recognition) run the AArch64 probe on the evaluator's own riddle and match
-##! the contract transcripts; runtime hashes the running binary against the
-##! unsigned darwin pin, and the darwin monitor runs an ad-hoc signed copy whose
-##! digest is derived evidence, so it stays blocked until a darwin-specific
-##! expectation exists; exec-chain reads /proc and sysroot inspects an ELF,
-##! neither of which a macOS runtime has.
+##! recognition, runtime) run the AArch64 probe on the evaluator's own riddle
+##! and match the contract transcripts. runtime: the runtime bound into the
+##! sandbox is the ad-hoc signed copy the evaluator made at use from the
+##! verified unsigned pin, so its digest is compared with the derived digest
+##! recorded then (xsh.sha256 in the signed cache) and the copy must carry the
+##! hypervisor entitlement; exec-chain reads /proc and sysroot inspects an
+##! ELF, neither of which a macOS runtime has.
 ##!
 ##! The IRQ cases are the arm64 board's own contract: the EL1 virtual timer
 ##! PPI 27 through the GICv3, the ns16550a console read and write, PSCI
@@ -70,8 +71,11 @@
 ##! The API cases frozen here need no device and no x86 probe operation: the
 ##! socket carrier, request grammar, machine description, pause/resume and the
 ##! refusals of features outside the contract; their transcripts equal the
-##! Firecracker reference. API cases needing virtio, snapshots, CPUID or the
-##! x86 probe memory report stay blocked.
+##! Firecracker reference. API refuse-nested reads the guest's ID_AA64MMFR4_EL1
+##! (its NV field reports FEAT_NV/FEAT_NV2, none here) and API refuse-pci
+##! checks that --enable-pci refuses at startup (exit 152), PCI being an x86
+##! board feature; API cases needing snapshots or the x86 probe memory report
+##! stay blocked.
 ##!
 ##! BOOT-ARM hvf-devices boots the pinned kernel with the arm64 initramfs and an
 ##! 8 KiB virtio-mmio disk: Linux binds the virtio block device from the board's
@@ -93,6 +97,7 @@ use cases.arm64_ram
 use cases.arm64_vq
 use cases.arm64_vsock
 use disk_arm as disk
+use evidence
 use guest
 use probe
 use session
@@ -251,17 +256,17 @@ pure cfg_whole(boot_part = "", machine_part = "", drives = "", rest = "") -> Str
 pure cfg_drive(fields: Str) -> Str { f"{{\"is_root_device\":false,\"is_read_only\":true{fields}}}" }
 
 # How the monitor alone ends, and whether it said anything.
-proc cfg_command(kit: guest.Kit, words: List[Str]) -> Result[Str] {
+proc cfg_command(kit: guest.Kit, words: List[Str], ms = 1500) -> Result[Str] {
   let running = session.open(kit.subject, kit.dir, guest.logged(words))?
   defer session.close(running)?
-  let status = session.finished(running, 1500)?
+  let status = session.finished(running, ms)?
   let said = f"{session.console(running)?}{session.errors(running)?}".trim() != ""
   let state = if status == null { "still running" } else if status in [0, 152, 153] { f"exit {status ?? 0}" } else { "refused" }
   Ok(f"{words.join(" ").replace("x".repeat(65)?, with: "<65>")}: {state}, output {said}")
 }
 
-proc cfg_commands(kit: guest.Kit, all: List[List[Str]]) -> Result[Str] {
-  let lines = collect { for words in all { yield cfg_command(kit, words)? } }
+proc cfg_commands(kit: guest.Kit, all: List[List[Str]], ms = 1500) -> Result[Str] {
+  let lines = collect { for words in all { yield cfg_command(kit, words, ms:)? } }
   Ok(lines.join("\n"))
 }
 
@@ -597,6 +602,14 @@ proc api_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
         session.change("/drives/disk", "{\"drive_id\":\"disk\",\"path_on_host\":\"other\"}"), session.Type("x"),
       ])
     }
+    # Nested virtualization: the guest reads its ID_AA64MMFR4_EL1, whose NV
+    # field reports FEAT_NV/FEAT_NV2; Hypervisor.framework offers none.
+    "refuse-nested" => guest.play_arm64(kit, [arm.sysread(arm.MMFR4)])
+    # PCI is an x86 board feature: --enable-pci refuses at startup.
+    "refuse-pci" => {
+      (kit.dir / "machine.json").write(cfg_whole())
+      cfg_commands(kit, [["--enable-pci", "--api-sock", "one.sock"], ["--enable-pci", "--no-api", "--config-file", "machine.json"]], ms: 20000)
+    }
     else => { fail f"no arm64 case API/{name}" }
   }
 }
@@ -745,6 +758,17 @@ proc provenance_play(kit: guest.Kit, name: Str) -> Result[Str, Error] {
     "missing" => provenance_refuses(kit, null)
     "hung" => provenance_refuses(kit, "while true { time.sleep(1s) }\n")
     "recognition" => Ok([provenance_verdict(kit)? for _ in range(4)].join("\n"))
+    # The runtime bound into the sandbox is the ad-hoc signed copy the evaluator
+    # made at use from the verified unsigned pin, so its digest is the derived
+    # digest recorded then; the copy carries the hypervisor entitlement.
+    "runtime" => {
+      let home = process.script_path()?.resolve()?.parent()
+      let binary = fp"{kit.subject.binds[0]}"
+      let argv: List[Str] = ["/usr/bin/codesign", "-d", "--entitlements", ":-", binary.display()]
+      let signed = run.capture --text --timeout=30s @argv
+      let entitled = signed.status.ok and signed.stdout.find("com.apple.security.hypervisor") != null
+      Ok([f"the pinned runtime {hash.sha256(binary)?.hex() == evidence.derived(home)?}", f"hypervisor entitlement {entitled}"].join("\n"))
+    }
     else => { fail f"no arm64 case PROVENANCE/{name}" }
   }
 }

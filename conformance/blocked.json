@@ -5,12 +5,9 @@
   "M-ARM:API/load": "the arm64 monitor has no snapshot support yet",
   "M-ARM:API/refuse-uffd": "the arm64 monitor has no snapshot support yet",
   "M-ARM:API/refuse-external-state": "the arm64 monitor has no snapshot support yet",
-  "M-ARM:API/refuse-nested": "the M-ARM API case uses the x86 probe CPUID operations",
-  "M-ARM:API/refuse-pci": "no refuse-pci case script yet",
   "M-ARM:VSOCK/snapshot-disconnect": "the arm64 monitor has no snapshot support yet",
   "M-ARM:SNAP/": "no M-ARM case script yet",
   "M-ARM:SEC/": "no M-ARM case script yet",
-  "M-ARM:PROVENANCE/runtime": "the case hashes the running binary against the pin; on darwin the monitor runs an ad-hoc signed copy of the unsigned pinned release asset and the signed digest is derived evidence, so a darwin-specific expectation is needed",
   "M-ARM:PROVENANCE/exec-chain": "the exec-chain case reads /proc maps, which Linux only has",
   "M-ARM:PROVENANCE/sysroot": "the sysroot case inspects the ELF runtime binary; the darwin runtime is Mach-O"
 }

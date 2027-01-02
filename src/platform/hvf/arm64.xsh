@@ -638,7 +638,10 @@ proc configuration_text(path: Path) -> Result[Str, Error] {
 }
 
 ## Runs the arm64 monitor for the parsed arguments and returns the exit status.
+## PCI is an x86 board: --enable-pci refuses here instead of being ignored.
 export proc serve(options: arguments.Options) -> Result[Int, Error] {
+  if options.pci { return Err(errors.VmmError.Unsupported("PCI on Apple Silicon")) }
+  if options.snapshots != null { return Err(errors.VmmError.Unsupported("snapshots on Apple Silicon")) }
   let journal = log.change(log.Log(id: options.id, level: log.Off), options.log, log.threshold(options.level)?)?
   var opened: server.Server? = null
   if let path = options.socket {
