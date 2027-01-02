@@ -695,7 +695,11 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
     let done = routes.completed(started.control, routes.Start, null)?
     current = {...started, control: done.control}
   }
+  # There is no parent-death signal on Apple Silicon: poll a bounded time so a
+  # monitor whose parent died notices the new parent and ends.
+  let parent = process.parent_pid()?
   while true {
+    if process.parent_pid()? != parent { return Ok(FAILED) }
     if current.control.phase == routes.Running {
       guard let machine = current.board else { return Err(errors.VmmError.State("the machine has not started")) }
       if !machine.pending.is_empty() {
@@ -734,7 +738,7 @@ export proc serve(options: arguments.Options) -> Result[Int, Error] {
       }
     }
     if waits.is_empty() { return Err(errors.VmmError.State("no processor can run")) }
-    let ready = unix.poll_fds(waits)?
+    let ready = unix.poll_fds(waits, timeout: 1000ms)?
     for entry in ready {
       if let api = current.server {
         var from_api = false

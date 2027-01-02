@@ -129,11 +129,26 @@ proc close_inherited() -> Result[Unit, Error] {
 
 # The operator stops the monitor as any other process.
 process.set_signal_action("TERM", "default")
+# On Linux the parent-death signal ends the monitor with its parent, so a
+# killed supervisor cannot leave a guest running. The second check closes the
+# race where the parent died before the signal was armed.
+proc guard_parent() -> Result[Unit, Error] {
+  let parent = process.parent_pid()?
+  linux.set_parent_death_signal(9)?
+  if parent != 1 and process.parent_pid()? != parent { return Err(error.failure("the parent process died")) }
+  Ok(())
+}
 if let Err(problem) = close_inherited() {
   eprint f"xvmm: {problem.message}"
   exit FAILED
 }
 let darwin = system.uname()?.sysname == "Darwin"
+if !darwin {
+  if let Err(problem) = guard_parent() {
+    eprint f"xvmm: {problem.message}"
+    exit FAILED
+  }
+}
 let options = match arguments.parse(args) {
   Ok(options) => options
   Err(problem) => {
