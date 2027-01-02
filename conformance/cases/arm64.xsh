@@ -94,6 +94,7 @@ use arm
 use cases.api
 use cases.arm64_blk
 use cases.arm64_ram
+use cases.arm64_sec
 use cases.arm64_vq
 use cases.arm64_vsock
 use disk_arm as disk
@@ -781,6 +782,7 @@ export proc play(family: Str, name: Str, kit: guest.Kit) -> Result[Str, Error] {
   if family == "BLK" { return arm64_blk.play(name, kit) }
   if family == "NET" { return net_play(kit, name) }
   if family == "PROVENANCE" { return provenance_play(kit, name) }
+  if family == "SEC" { return arm64_sec.play(name, kit) }
   if family == "IRQ" { return irq_play(kit, name) }
   if family == "API" { return api_play(kit, name) }
   if family == "CFG" { return cfg_play(kit, name) }

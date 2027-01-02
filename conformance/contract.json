@@ -3182,5 +3182,104 @@
   "garbage: refused",
   "header: refused",
   "magic: refused"
+ ],
+ "M-ARM:SEC/entitlement": [
+  "hypervisor entitlement true",
+  "entitlement keys 1",
+  "other entitlements false"
+ ],
+ "M-ARM:SEC/filesystem": [
+  "log outside: refused",
+  "socket outside: refused",
+  "outside clean true",
+  "log inside written true",
+  "api inside 1"
+ ],
+ "M-ARM:SEC/malformed": [
+  "PUT /machine-config: 204",
+  "PUT /boot-source: 204",
+  "PUT /drives/disk: 204",
+  "PUT /vsock: 204",
+  "PUT /actions: 204",
+  "await survived: ok",
+  "exit 0"
+ ],
+ "M-ARM:SEC/network-grant": [
+  "with tap, granted: refused",
+  "with tap, not granted: refused",
+  "plain, granted: accepted"
+ ],
+ "M-ARM:SEC/nonroot": [
+  "root false",
+  "setuid false",
+  "probe",
+  "end",
+  "end",
+  "exit 0"
+ ],
+ "M-ARM:SEC/path": [
+  "kernel ../outside-path/kernel: refused",
+  "kernel /etc/hosts: refused",
+  "disk ../outside-path/disk: refused",
+  "disk /etc/hosts: refused",
+  "inside true",
+  "outside kept true"
+ ],
+ "M-ARM:SEC/reap": [
+  "guest: 0 children",
+  "ended true, left 0",
+  "TERM: 0 children",
+  "ended true, left 0",
+  "INT: 0 children",
+  "ended true, left 0",
+  "KILL: 0 children",
+  "ended true, left 0"
+ ],
+ "M-ARM:SEC/secret": [
+  "PUT /machine-config: 204",
+  "PUT /boot-source: 204",
+  "PUT /drives/disk: 204",
+  "PUT /actions: 204",
+  "await waiting: ok",
+  "probe",
+  "1b=ok",
+  "1c=0000000001020000",
+  "1d=00",
+  "1e=ok",
+  "28=ok",
+  "29=0300000001000000",
+  "2a=00",
+  "waiting",
+  "2c=78",
+  "end",
+  "exit 0",
+  "told false"
+ ],
+ "M-ARM:SEC/socket": [
+  "PUT /machine-config: 204",
+  "PUT /boot-source: 204",
+  "PUT /vsock: 204",
+  "PUT /actions: 204",
+  "await waiting: ok",
+  "api.sock for its owner only",
+  "v.sock for its owner only",
+  "probe",
+  "waiting",
+  "1=78",
+  "end",
+  "exit 0",
+  "over a file: refused",
+  "afterwards a file",
+  "over a socket: refused",
+  "afterwards a other"
+ ],
+ "M-ARM:SEC/symlink": [
+  "disk far: refused",
+  "disk loop: refused",
+  "disk directory/disk: refused",
+  "kernel far-kernel: refused",
+  "kernel directory/kernel: refused",
+  "near refused",
+  "outside kept true"
  ]
 }

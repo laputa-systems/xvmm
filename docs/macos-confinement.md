@@ -54,18 +54,26 @@ contract even where the enforcing mechanism differs from Linux.
 | Case | Observable | Enforced by |
 | --- | --- | --- |
 | `SEC/nonroot` | The monitor runs unprivileged: `root false` (the evaluator's effective user is not root and the monitor runs as the same user), `setuid false` (the signed copy has neither setuid nor setgid), then a probe boot prints its lines and exits 0. | The signed copy's mode; no privilege transition exists in the harness. |
-| `SEC/path` | Paths outside the case directory are refused: a kernel or disk path naming an evaluator file, `/etc/hosts` or `../outside/...` ends Start with exit 152 (`refused`), a path inside the case directory runs, and the outside files are unchanged. | Seatbelt read rules plus the monitor's configuration validation. |
-| `SEC/symlink` | A symlink in the case directory pointing outside it is refused as a kernel or disk source (`far`, `loop`, `directory/disk: refused`), a symlink to a file inside works, and the outside targets keep their bytes. | Seatbelt resolves symlinks before matching the read subpaths. |
+| `SEC/path` | Paths outside the case directory are refused: a kernel or disk source naming `/etc/hosts` or a sibling directory outside the case directory (`../outside-path/...`) does not start the machine (`refused`), a path inside the case directory runs, and the outside files are unchanged. | Seatbelt read rules plus the monitor's configuration validation. |
+| `SEC/symlink` | A symlink in the case directory pointing outside it is refused as a kernel or disk source (`far`, `loop`, `directory/disk: refused`); a symlink to a file inside is refused as well (the monitor opens sources without following links; there is no jail on macOS to resolve it), and the outside targets keep their bytes. | The monitor's source opens and Seatbelt's read grants. |
 | `SEC/fd` | The monitor keeps only its own descriptors: descriptors the harness leaves open at spawn (a file opened without close-on-exec, a pipe) are closed by the monitor at startup, so `lsof -p PID` lists only the console, errors, input, API/vsock sockets and the disk backing. | `close_inherited()` in `src/main.xsh` (macOS has no `/proc/self/fd`, so it scans the descriptor range up to the open-file limit). |
 | `SEC/socket` | The API and vsock sockets are created owner-only (`for its owner only`), and starting over an existing regular file or socket is refused without replacing it (`over a file: refused`, `afterwards a file`). | The server's `mkpath`/mode and the Unix socket bind rules. |
 | `SEC/secret` | A secret the guest read from its disk and wrote back does not appear in the monitor's log (trace level), console or errors: `told false`. | The monitor logs paths, not guest data; macOS has no snapshot state/memory files yet to check in addition. |
 | `SEC/network-grant` | With `Allowance.network` a tap request is refused as unsupported on this board (`exit 152`, the only network interface the macOS board refuses) and without a grant it refuses the same way; the guest still runs. | `Unsupported("network interfaces on Apple Silicon")`; the Seatbelt rule is exercised by `SEC/network`. |
 | `SEC/quotas` | The harness applies the resource limits it can on macOS (`RLIMIT_NOFILE` around the monitor) and the monitor observes them; the transcript records the open-file limit and that opening beyond it fails, or, when the harness sets none, the platform fact `no quota mechanism`. | Decision below; the spawn path needs a limit file action when implemented. |
 | `SEC/reap` | The monitor creates no child processes: while running `ps` shows no process whose parent is the monitor, and after the guest ends, TERM, INT and KILL no process whose arguments name the case remains (`0 children`, `left 0`). | The monitor runs vCPUs on threads; `process.list` over `ps`. |
-| `SEC/malformed` | Malformed guest device input does not take the monitor down: the arm64 probe writes random values across the virtio-mmio window, offers malformed descriptor chains on the board's queues and touches the GIC registers; the machine survives, the API still answers and the guest exits 0. | The virtio transport's bounds checks and the MMIO window decode in `src/platform/hvf/arm64.xsh`. |
+| `SEC/malformed` | Malformed guest device input does not take the monitor down: the arm64 probe writes random values across the virtio-mmio window, offers malformed descriptor chains on the board's queues and touches the GIC distributor registers; the machine survives and the guest exits 0. | The virtio transport's bounds checks and the MMIO window decode in `src/platform/hvf/arm64.xsh`. |
 | `SEC/entitlement` | The signed runtime carries exactly the hypervisor entitlement and nothing else: `codesign -d --entitlements :-` lists only `com.apple.security.hypervisor`; no `get-task-allow`, device or network entitlement is present, and the evaluator does not re-sign the subject with any. | The evaluator's signing step in `conformance/lib/evidence.xsh` (single-key plist). |
-| `SEC/filesystem` | Writes stay inside the case directory: starting the monitor with `--log-path` or an API socket outside the case directory is refused (exit 152, nothing created there), and a log inside is written. | Seatbelt write rules. |
+| `SEC/filesystem` | Writes stay inside the case directory: starting the monitor with `--log-path` or an API socket in a sibling directory outside the case directory is refused (nothing is created there), an API inside starts, and a log inside is written. | Seatbelt write rules. |
 | `SEC/network` | Without a grant the runtime itself cannot open a non-Unix socket: a small XSH script run under the same profile gets `EPERM` from `net.connect` and can still bind a Unix socket in the case directory; with a grant the same call is not denied by the sandbox. | The Seatbelt `deny network*` rule and the `Allowance.network` switch. |
+
+### Status
+
+Ten of the thirteen cases are frozen in [expected.json](../conformance/expected.json)
+and graded natively: `nonroot`, `path`, `symlink`, `socket`, `secret`,
+`network-grant`, `entitlement`, `reap`, `malformed`, `filesystem`. `fd`, `quotas`
+and `network` stay in [blocked.json](../conformance/blocked.json) until the
+harness helpers the decisions below name exist.
 
 ## What the contract deliberately does not cover
 
@@ -95,7 +103,7 @@ contract even where the enforcing mechanism differs from Linux.
   temp-dir deny rules remaining in place; a change to `sandbox_profile` must keep
   those subpaths denied.
 
-## Remaining M-ARM blocked IDs (not SEC)
+## Remaining M-ARM blocked IDs
 
 - **Snapshot-dependent (34):** `SNAP/*` (28), `M-ARM:VSOCK/snapshot-disconnect`,
   and `M-ARM:API/create`, `load`, `override`, `refuse-uffd`,
@@ -106,6 +114,7 @@ contract even where the enforcing mechanism differs from Linux.
   distributor/redistributor/ICC state). The GIC state accessors are the XSH gap:
   `hv_gic_get/set_distributor_reg`, `hv_gic_get/set_redistributor_reg`,
   `hv_gic_get/set_icc_reg` (XSH-789, PR #1962).
+- **SEC still blocked (3):** `SEC/fd`, `SEC/quotas`, `SEC/network` (see Status).
 - **Darwin-specific expectation gaps (2):** `M-ARM:PROVENANCE/exec-chain` reads
   `/proc` maps (Linux only) and `M-ARM:PROVENANCE/sysroot` inspects an ELF
   runtime (the macOS runtime is Mach-O); each needs its own darwin expectation

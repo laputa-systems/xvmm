@@ -127,9 +127,13 @@ export proc required(home: Path) -> Result[List[Str], Error] {
   Ok(collect { for unit in json.read(home / "plan.json")?.require(Plan)?.units { yield @unit.value.cases } })
 }
 
-## Why no case can be played for an ID yet; null when one can.
+## Why no case can be played for an ID yet; null when one can. A key that
+## ends in ":" or "/" names a prefix of IDs; any other key names exactly one ID.
 export pure blocked(reasons: Map[Str], id: Str) -> Str? {
-  for {key, value} in reasons { if id.starts_with(key) { return value } }
+  for {key, value} in reasons {
+    if id == key { return value }
+    if (key.ends_with(":") or key.ends_with("/")) and id.starts_with(key) { return value }
+  }
   null
 }
 
