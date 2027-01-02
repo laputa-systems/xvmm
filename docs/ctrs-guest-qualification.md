@@ -140,17 +140,17 @@ alpine `sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab`
 ### Hosts and builds
 
 - **sentry** (HVF): Darwin 27.3.0 arm64, Apple M5 Max, 18 CPUs, 48 GiB, macOS 27.3.1 (26C91).
-  Runtime: fresh ad-hoc signed copy `~/.cache/xvmm/ctrs-xvm22/xsh-signed` (unsigned pin byte-identical to `4b0022dd…`; signed copy sha256 `d9e15398…`).
+  Runtime: fresh ad-hoc signed copy `~/.cache/xvmm/ctrs-xvm22/xsh-signed` (unsigned pin byte-identical to `4b0022dd…`; signed copy sha256 `d9e153984c508831d98b299cfcbdc15a9be9a156c9f27e89492ddf9d95bf91e9`).
   Docker client `~/.local/share/sentry-devenv/bin/docker` 27.3.1 against the engine's socket.
 - **threadripper** (KVM): Linux 7.3.9-0-stable x86_64, AMD Ryzen 9 9950X, 32 threads, 60 GiB, `/dev/kvm` (nested=1).
-  Runtime: `~/.cache/xvmm/runtime-f3a93bb7f20b83c7/xsh` (sha256 `f3a93bb7…`). Docker client `/usr/bin/docker` 29.10.2.
+  Runtime: `~/.cache/xvmm/runtime-f3a93bb7f20b83c7/xsh` (sha256 `f3a93bb7f20b83c7bbf1f38fee2abf1546237dfc807b329f457f4083777a7de6`). Docker client `/usr/bin/docker` 29.10.2.
 - Trial engines were built from a scratch clone at CTRS main on each host (the active `~/repos/ctrs` was left untouched):
   `git clone --shared ~/repos/ctrs ctrs-src && git -C ctrs-src checkout 6765834376479a743da8f1140ede1eeac1b07b2d`,
   then `cargo build --locked -p ctrs --features xvmm-trial --target-dir ~/.cache/xvmm/ctrs-xvm22/target`,
   `cargo build --locked -p ctrs-init --target-dir ~/.cache/xvmm/ctrs-xvm22/target`,
   `cargo xtask pack-guest ~/.cache/xvmm/ctrs-xvm22/target/debug/ctrs-init ~/.cache/xvmm/ctrs-xvm22/initramfs-x86_64.cpio`.
   On sentry: the same `ctrs` build plus `CARGO_ENCODED_RUSTFLAGS="" cargo build --locked -p ctrs-init --target aarch64-unknown-linux-musl --target-dir ~/.cache/xvmm/ctrs-xvm22/target` and `cargo xtask pack-guest …/ctrs-init ~/.cache/xvmm/ctrs-xvm22/initramfs-aarch64.cpio`.
-  Digests: threadripper `ctrs` `34757742…`, `ctrs-init` `b0648ef1…`, `initramfs-x86_64.cpio` `4672339f…`; sentry `ctrs` `5e971bbb…`, `ctrs-init` `fea496bd…`, `initramfs-aarch64.cpio` `76fa8f46…`.
+  Digests, sha256: threadripper `ctrs` `34757742e2c939b6675cd98c653389296227df2f128c59f3665a6fe166644920`, `ctrs-init` `b0648ef103eb41e16b5f6e3d7f20551c08b0810a3babb28b0f246118968c02ad`, `initramfs-x86_64.cpio` `4672339fe1a468f3987d33efc13017ae76c3f7f5e8966639fac5eee7e3f25dcb`; sentry `ctrs` `5e971bbbb6e028c6f1dd826ac5c75bd3082549e0a962132d54c07c72212191a7`, `ctrs-init` `fea496bda880583143c36d31d460de7342250dacb34341eaa4d1ea751c3d1e6c`, `initramfs-aarch64.cpio` `76fa8f46ccfa2e952874de6a11654f2b8e28da75bf0ffd35c8e038e7ddcd9387`.
   Both engines contain the trial-only `XVMM did not stop cleanly` check.
 - The Docker client is stock (`/usr/bin/docker` 29.10.2 on threadripper, `~/.local/share/sentry-devenv/bin/docker` 27.3.1 on sentry), pointed by the harness at the engine's socket with `DOCKER_HOST=unix://<scratch socket>`, and the image is the pinned digest.
 
