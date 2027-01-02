@@ -455,7 +455,8 @@ export proc ready(device: Vsock, queues: List[ring.Queue], ram: guest.Memory, fd
   for connection in device.connections {
     if connection.fd != fd { continue }
     var live = connection
-    if "writable" in events {
+    # macOS reports only a hangup once the peer has closed, and writing finds that out.
+    if "writable" in events or ("hangup" in events and "readable" not in events) {
       current = flush(current, live)?
       var found = false
       for item in current.connections { if item.fd == fd { live = item; found = true } }
