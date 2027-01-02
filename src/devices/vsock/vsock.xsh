@@ -188,11 +188,11 @@ proc flush(device: Vsock, connection: Connection) -> Result[Vsock, Error] {
       }
     }
   }
+  if current.outgoing.is_empty() and current.shutdown == 3 { return Ok(enqueue(drop(device, current)?, current, Reset)) }
   if current.outgoing.is_empty() and current.shutdown.bit_and(2) != 0 and !current.write_shutdown {
     if let Err(_) = linux.shutdown(current.fd, linux.net_constants().SHUT_WR) { return Ok(enqueue(drop(device, current)?, current, Reset)) }
     current = {...current, write_shutdown: true}
   }
-  if current.write_shutdown and current.shutdown.bit_and(1) != 0 { return Ok(enqueue(drop(device, current)?, current, Reset)) }
   if exhausted and current.forwarded != current.advertised {
     current = {...current, advertised: current.forwarded}
     return Ok(enqueue(put(device, current), current, CreditUpdate))
@@ -251,7 +251,8 @@ proc transmit(device: Vsock, data: Bytes) -> Result[Vsock, Error] {
     if kind == Shutdown {
       let shutdown = current.shutdown.bit_or(flags.bit_and(3))
       if shutdown.bit_and(1) != 0 and current.shutdown.bit_and(1) == 0 {
-        if let Err(_) = linux.shutdown(current.fd, linux.net_constants().SHUT_RD) { return Ok(enqueue(drop(device, current)?, current, Reset)) }
+        # Reading stops here either way. macOS has no such call in the runtime.
+        let _ = linux.shutdown(current.fd, linux.net_constants().SHUT_RD)
         current = {...current, incoming: b""}
       }
       current = {...current, shutdown}
